@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Santa harness</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #26303f; font: 12px system-ui; color: #eee; }
+  canvas { display: block; }
+  #ui { position: fixed; top: 0; right: 0; width: 220px; max-height: 100vh; overflow: auto; background: #0009; padding: 8px; box-sizing: border-box; }
+  #ui label { display: grid; grid-template-columns: 92px 1fr; align-items: center; }
+  #ui input[type=range] { width: 100%; }
+  #ui button { margin: 2px; }
+  #stats { position: fixed; left: 8px; bottom: 8px; background: #0008; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<div id="ui"></div><div id="stats"></div>
+<script type="module" src="./santa.ts"></script>
+</body>
+</html>

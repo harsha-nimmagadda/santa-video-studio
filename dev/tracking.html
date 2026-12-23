@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Blocks MediaPipe's usage metrics (see src/tracking/models.ts). ws: is Vite's hot reload. -->
+    <meta http-equiv="Content-Security-Policy" content="connect-src 'self' ws: blob: data: https://storage.googleapis.com" />
+    <title>Tracking debug</title>
+    <style>
+      body { font: 13px ui-monospace, monospace; margin: 16px; display: grid; grid-template-columns: 480px 1fr; gap: 16px; }
+      header { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      video, canvas { width: 480px; background: #222; display: block; margin-bottom: 8px; }
+      pre { margin: 0; columns: 2; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <button id="demo">Demo source</button>
+      <button id="webcam">Webcam (mirrored)</button>
+      <label>Video or photo <input id="file" type="file" accept="video/*,image/*" /></label>
+      <label><input id="mirror" type="checkbox" /> mirror</label>
+      <button id="calibrate">Calibrate</button>
+      <button id="stop">Stop</button>
+      <span id="status">Idle</span>
+    </header>
+    <div>
+      <video id="video" muted loop playsinline controls></video>
+      <canvas id="figure" width="480" height="360"></canvas>
+    </div>
+    <pre id="numbers"></pre>
+    <script type="module" src="./tracking.ts"></script>
+  </body>
+</html>

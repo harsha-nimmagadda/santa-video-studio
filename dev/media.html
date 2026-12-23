@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>media harness</title>
+    <style>
+      body { font: 14px system-ui; margin: 16px; }
+      video, canvas { width: 320px; margin-right: 8px; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <p>Synthesised input only: no camera or microphone is opened.</p>
+    <button id="run">Record synthetic mic</button>
+    <button id="file">Open that recording as a file</button>
+    <button id="offline">Measure latency and CPU</button>
+    <label><input id="enabled" type="checkbox" checked /> Santa voice</label>
+    <label><input id="strength" type="range" min="0" max="1" step="0.05" value="1" /> strength</label>
+    <div><canvas id="canvas" width="1280" height="720"></canvas><video id="result" controls playsinline></video></div>
+    <pre id="log"></pre>
+    <script type="module" src="./media.ts"></script>
+  </body>
+</html>
