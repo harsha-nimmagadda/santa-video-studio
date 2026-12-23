@@ -2,25 +2,26 @@
 import { Color, Quaternion, Vector3 } from 'three';
 import { PartBuilder, rigid, type SkinFn } from './geometry';
 import { clamp01, curve1, curve3, gauss, lerp, sdCapsule, sdEllipsoid, smax, smin, smoothstep, wool } from './math';
-import { ARM_BIND, armBind, B, FORE, HAT_SPINE, skinArm, skinHat, skinTorso, UPPER } from './rig';
+import { ARM_BIND, armBind, B, FOOT_X, FORE, HAT_SPINE, skinArm, skinHat, skinTorso, UPPER } from './rig';
 import { COAT, coatFront, coatPoint, HEAD } from './shape';
 import { furColor } from './face';
+import { FINGER_SHAPES } from './hands';
 
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
-const RED = new Color('#c8141c'), RED_DEEP = new Color('#7d0711'), GREEN = new Color('#1f6b3a'), GREEN_DEEP = new Color('#0f4023');
+const RED = new Color('#c8141c'), RED_DEEP = new Color('#7d0711'), GREEN = new Color('#2b8248'), GREEN_DEEP = new Color('#0e4425');
 const BLACK = new Color('#1c1614'), BOOT = new Color('#2a1d18'), SOLE = new Color('#0f0b0a'), GOLD = new Color('#ffc23d');
 const TAU = Math.PI * 2;
 const LUMP = 38;
 
 /** Fur tube swept along a closed or open path with a woolly surface. */
 function furTube(fur: PartBuilder, o: {
-  nu: number; nv: number; closed: boolean; skin: SkinFn; minor: number; flat?: number; length: number;
+  nu: number; nv: number; closed: boolean; cast?: boolean; skin: SkinFn; minor: number; flat?: number; length: number;
   /** centre, outward and "up" axes of the cross-section at t */
   frame(t: number, c: Vector3, out: Vector3, up: Vector3): void;
 }) {
   const c = V(0, 0, 0), n = V(0, 0, 0), up = V(0, 0, 0), q = V(0, 0, 0);
   fur.grid({
-    nu: o.nu, nv: o.nv, closedU: true, closedV: o.closed, skin: o.skin, uv: [Math.max(1, Math.round((o.minor * TAU) / 0.13)), Math.round(o.length / 0.13)],
+    nu: o.nu, nv: o.nv, closedU: true, closedV: o.closed, cast: o.cast ? 1 : 0, skin: o.skin, uv: [Math.max(1, Math.round((o.minor * TAU) / 0.13)), Math.round(o.length / 0.13)],
     pos(u, v, _s, out) {
       // v runs along the tube; close it exactly.
       o.frame(o.closed && v === 1 ? 0 : v, c, n, up);
@@ -66,7 +67,7 @@ export function buildCoat(felt: PartBuilder, fur: PartBuilder, leather: PartBuil
   // Belt: a rounded strap following the coat.
   const beltHalf = 0.04;
   leather.grid({
-    nu: 12, nv: 72, closedU: true, closedV: true, skin: skinTorso,
+    nu: 12, nv: 72, closedU: true, closedV: true, cast: 0, skin: skinTorso,
     pos(u, v, _s, out) {
       const b = u * TAU, sx = Math.sign(Math.cos(b)) * Math.pow(Math.abs(Math.cos(b)), 0.45), sy = Math.sign(Math.sin(b)) * Math.pow(Math.abs(Math.sin(b)), 0.45);
       coatPoint((v === 1 ? 0 : v) * TAU, COAT.belt + sy * beltHalf, 0.004 + sx * 0.011, out);
@@ -75,7 +76,7 @@ export function buildCoat(felt: PartBuilder, fur: PartBuilder, leather: PartBuil
   });
   const z = coatFront(COAT.belt) + 0.022;
   gold.grid({ // buckle frame, a rounded square bent around the belly
-    nu: 10, nv: 56, closedU: true, closedV: true, skin: skinTorso,
+    nu: 10, nv: 56, closedU: true, closedV: true, cast: 0, skin: skinTorso,
     pos(u, v, _s, out) {
       const a = (v === 1 ? 0 : v) * TAU, b = u * TAU;
       const p = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.42);
@@ -86,7 +87,7 @@ export function buildCoat(felt: PartBuilder, fur: PartBuilder, leather: PartBuil
     color: GOLD,
   });
   gold.grid({
-    nu: 8, nv: 10, closedU: true, skin: skinTorso,
+    nu: 8, nv: 10, closedU: true, cast: 0, skin: skinTorso,
     pos(u, v, _s, out) {
       const b = u * TAU, x = lerp(-0.062, 0.018, v), r = 0.0075 * Math.sqrt(clamp01(Math.min(v, 1 - v) * 8));
       out.set(x, COAT.belt + Math.cos(b) * r, z + 0.006 - x * x * 1.6 + Math.sin(b) * r);
@@ -97,10 +98,10 @@ export function buildCoat(felt: PartBuilder, fur: PartBuilder, leather: PartBuil
 
 export function buildLegs(felt: PartBuilder, leather: PartBuilder, fur: PartBuilder) {
   for (const s of [1, -1]) {
-    const cx = s * 0.142;
+    const cx = s * FOOT_X, foot = B[s > 0 ? 'footL' : 'footR'];
     felt.grid({
       nu: 20, nv: 6, closedU: true, uv: [5, 2],
-      skin: (p, out) => { const h = smoothstep(0.2, 0.34, p.y); out.add(B.root, 1 - h); out.add(B.hips, h); },
+      skin: (p, out) => { const h = smoothstep(0.2, 0.34, p.y); out.add(foot, 1 - h); out.add(B.hips, h); },
       pos(u, v, _s, out) { const a = u * TAU, y = lerp(0.17, 0.38, v), r = 0.108 + 0.01 * Math.sin(v * 3); out.set(cx + Math.sin(a) * r, y, Math.cos(a) * r - 0.005); },
       color: RED_DEEP,
     });
@@ -112,9 +113,9 @@ export function buildLegs(felt: PartBuilder, leather: PartBuilder, fur: PartBuil
         d = Math.min(d, smax(sdEllipsoid(x, y, z, 0.006, 0.02, 0.06, 0.122, 0.06, 0.172), Math.abs(y - 0.016) - 0.014, 0.012)); // welt
         return smax(d, y - 0.21, 0.01);
       },
-      V(-0.15, -0.02, -0.14), V(0.15, 0.23, 0.26), 0.0135,
+      V(-0.15, -0.02, -0.14), V(0.15, 0.23, 0.26), 0.017,
       (p, _u, _v, c) => { c.copy(p.y < 0.031 ? SOLE : BOOT); },
-      rigid(B.root),
+      rigid(foot),
       (p, isNormal) => {
         const a = 0.22, x = p.x * Math.cos(a) + p.z * Math.sin(a), z = -p.x * Math.sin(a) + p.z * Math.cos(a);
         p.set(s * x, p.y, z);
@@ -122,19 +123,53 @@ export function buildLegs(felt: PartBuilder, leather: PartBuilder, fur: PartBuil
       },
     );
     furTube(fur, {
-      nu: 9, nv: 36, closed: true, skin: rigid(B.root), minor: 0.032, length: 0.7,
+      nu: 9, nv: 36, closed: true, skin: rigid(foot), minor: 0.032, length: 0.7,
       frame(t, c, n, up) { const a = t * TAU; c.set(cx + Math.sin(a) * 0.1, 0.205, Math.cos(a) * 0.1); n.set(Math.sin(a), 0, Math.cos(a)); up.set(0, 1, 0); },
     });
   }
 }
 
-/** Mitten in its own space: +Y towards the fingertips, palm facing +Z, thumb on +X. */
-const mitten = (x: number, y: number, z: number) => {
-  const bend = z - 1.6 * Math.max(0, y - 0.05) ** 2 * 3; // fingers curl gently towards the palm
-  let d = sdEllipsoid(x, y, bend, -0.002, 0.078, 0, 0.056, 0.074, 0.04);
-  d = smin(d, sdCapsule(x, y, bend, 0, -0.01, 0, 0, 0.03, 0, 0.041), 0.04);
-  return smin(d, sdCapsule(x, y, z, 0.034, 0.035, 0.012, 0.074, 0.082, 0.022, 0.021), 0.018);
+/** Palm and thumb mound in hand space (see hands.ts); the fingers are separate tubes rooted inside it. */
+const palmSdf = (x: number, y: number, z: number) => {
+  let d = sdEllipsoid(x, y, z, 0, 0.05, 0, 0.062, 0.06, 0.029);
+  d = smin(d, sdCapsule(x, y, z, -0.04, 0.076, -0.002, 0.042, 0.084, -0.002, 0.0215), 0.02);
+  d = smin(d, sdCapsule(x, y, z, 0.018, 0.02, 0.01, 0.04, 0.034, 0.012, 0.021), 0.02);
+  return smin(d, sdCapsule(x, y, z, 0, -0.012, 0, 0, 0.02, 0, 0.041), 0.03);
 };
+
+function buildGlove(felt: PartBuilder, s: number, wrist: Vector3) {
+  const n = s > 0 ? 'L' : 'R';
+  felt.implicit(palmSdf, V(-0.085, -0.075, -0.066), V(0.085, 0.13, 0.066), 0.0115,
+    (p, _u, _v, c) => { c.copy(GREEN).lerp(GREEN_DEEP, 0.6 * (1 - smoothstep(-0.02, 0.04, p.y)) + 0.3 * smoothstep(0.085, 0.105, p.y)); }, rigid(B[`hand${n}`]),
+    (p, isNormal) => { p.x *= -s; if (!isNormal) p.add(wrist); });
+  FINGER_SHAPES.forEach((shape, f) => {
+    const dir = shape.dir.clone(), ex = V(dir.y, -dir.x, 0), first = B[`f${n}${f}0`];
+    const [l0, l1, l2] = shape.lengths, r = shape.radius, end = l0 + l1 + l2 + r, joints = [l0, l0 + l1];
+    // Rings gather around the joints, where the bend happens. The root is a ball, so a bent knuckle stays round.
+    const rows = [-r, -r * 0.75, -r * 0.3, l0 * 0.45, l0 - 0.009, l0, l0 + 0.009, l0 + l1 - 0.008, l0 + l1, l0 + l1 + 0.008, l0 + l1 + l2 * 0.75, end - r * 0.62, end - r * 0.2, end];
+    felt.grid({
+      nu: 10, nv: rows.length - 1, closedU: true, uv: [2, 2],
+      pos(u, v, _s, out) {
+        const t = rows[Math.round(v * (rows.length - 1))], a = u * TAU;
+        const cap = t > end - r ? Math.sqrt(Math.max(0, 1 - ((t - end + r) / r) ** 2)) : t < 0 ? Math.sqrt(1 - (t / r) ** 2) : 1;
+        const w = r * cap * (t > l0 + l1 + l2 * 0.5 ? 1.04 : 1);
+        out.copy(shape.root).addScaledVector(dir, t).addScaledVector(ex, Math.cos(a) * w);
+        out.z += Math.sin(a) * w;
+        out.x *= -s;
+        out.add(wrist);
+      },
+      // Seams between neighbouring fingers and at the roots stay dark, so they separate at video size.
+      color(_p, u, v, c) { c.copy(GREEN).lerp(GREEN_DEEP, clamp01(0.75 * Math.abs(Math.cos(u * TAU)) ** 3 + 0.5 * (1 - smoothstep(0.1, 0.35, v)))); },
+      skin(p, out) {
+        const t = (-s * (p.x - wrist.x) - shape.root.x) * dir.x + (p.y - wrist.y - shape.root.y) * dir.y;
+        const a = smoothstep(joints[0] - 0.012, joints[0] + 0.012, t), b = smoothstep(joints[1] - 0.011, joints[1] + 0.011, t);
+        out.add(first, 1 - a);
+        out.add(first + 1, a * (1 - b));
+        out.add(first + 2, b);
+      },
+    });
+  });
+}
 
 export function buildArms(felt: PartBuilder, fur: PartBuilder) {
   const len = UPPER + FORE;
@@ -157,16 +192,12 @@ export function buildArms(felt: PartBuilder, fur: PartBuilder) {
       },
       color(_p, _u, v, c) { c.copy(RED).lerp(RED_DEEP, 0.45 * smoothstep(0.86, 0.97, v)); },
     });
-    const hand = B[s > 0 ? 'handL' : 'handR'];
     const wrist = armBind(s, 1, V(0, 0, 0));
     furTube(fur, {
-      nu: 11, nv: 42, closed: true, skin: rigid(B[s > 0 ? 'armL6' : 'armR6']), minor: 0.034, length: 0.6,
-      frame(t, c, n, up) { const a = t * TAU; n.copy(ex).multiplyScalar(Math.cos(a)).addScaledVector(ez, Math.sin(a)); up.copy(axis); c.copy(wrist).addScaledVector(axis, -0.012).addScaledVector(n, 0.062); },
+      nu: 11, nv: 42, closed: true, cast: true, skin: rigid(B[s > 0 ? 'armL6' : 'armR6']), minor: 0.034, length: 0.6,
+      frame(t, c, n, up) { const a = t * TAU; n.copy(ex).multiplyScalar(Math.cos(a)).addScaledVector(ez, Math.sin(a)); up.copy(axis); c.copy(wrist).addScaledVector(axis, -0.03).addScaledVector(n, 0.06); },
     });
-    // The hand bone's local axes are the mitten's, so author it unrotated at the wrist.
-    felt.implicit(mitten, V(-0.075, -0.07, -0.06), V(0.11, 0.17, 0.09), 0.0105,
-      (p, _u, _v, c) => { c.copy(GREEN).lerp(GREEN_DEEP, 0.6 * (1 - smoothstep(-0.02, 0.05, p.y))); }, rigid(hand),
-      (p, isNormal) => { p.x *= -s; if (!isNormal) p.add(wrist); });
+    buildGlove(felt, s, wrist);
   }
 }
 
@@ -195,7 +226,7 @@ export function buildHat(felt: PartBuilder, fur: PartBuilder) {
     color(_p, _u, v, c) { c.copy(RED).lerp(RED_DEEP, 0.6 * (1 - smoothstep(0.02, 0.2, v))); },
   });
   furTube(fur, {
-    nu: 15, nv: 108, closed: true, skin: rigid(B.head), minor: 0.047, length: 1.5,
+    nu: 15, nv: 108, closed: true, cast: true, skin: rigid(B.head), minor: 0.047, length: 1.5,
     frame(t, c, n, up) {
       const a = t * TAU;
       n.set(Math.sin(a), 0, Math.cos(a)); up.set(0, 1, 0);

@@ -1,2 +1,2 @@
-export { createTracker } from './tracker';
+export { createTracker, createDebugTracker } from './tracker';
 export { createDemoSource } from './demo';

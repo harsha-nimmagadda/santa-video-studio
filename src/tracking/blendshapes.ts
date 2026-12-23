@@ -5,7 +5,7 @@
  * when mirror=false, and the opposite name when mirror=true.
  */
 import type { Blendshapes } from '../core/types';
-import type { OneEuroParams } from './filter';
+import type { ChannelParams } from './filter';
 import { clamp, lerp, smoothstep } from './math';
 
 interface Rule { bias: number; gain: number }
@@ -73,8 +73,8 @@ export function conditionBlendshapes(
 }
 
 /** Lip sync and blinks need speed; brows and gaze can afford to be calm. */
-export function smoothingFor(name: string): OneEuroParams {
-  if (name.startsWith('eyeBlink')) return { minCutoff: 8, beta: 8 };
-  if (name.startsWith('jaw') || name.startsWith('mouth')) return { minCutoff: 5, beta: 5 };
-  return { minCutoff: 2, beta: 2 };
+export function smoothingFor(name: string): ChannelParams {
+  if (name.startsWith('eyeBlink')) return { minCutoff: 10, beta: 10, lead: 0, steps: 0, settle: 8, quiet: 0 };
+  if (/^(jaw|mouth)/.test(name)) return { minCutoff: 8, beta: 8, lead: 25, steps: 1, settle: 12, quiet: 1 };
+  return { minCutoff: 2.5, beta: 3, lead: 0, steps: 0, settle: 30, quiet: 0 };
 }

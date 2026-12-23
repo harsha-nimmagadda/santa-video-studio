@@ -13,6 +13,7 @@ export const santa: CharacterDef = {
       id: 'santa',
       root,
       update: (frame, dt, elapsed) => animator.update(frame, dt, elapsed),
+      place: (x, y, scale) => animator.place(root, x, y, scale),
       play: (gesture) => animator.play(gesture),
       dispose,
     };

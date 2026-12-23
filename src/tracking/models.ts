@@ -1,29 +1,28 @@
 /**
- * Loads MediaPipe and its models. Wasm is served from our own origin.
+ * Downloads the models and starts the detectors. Wasm is served from our own origin.
  *
  * PRIVACY: tasks-vision 1.5 also POSTs usage metrics (never images or landmarks) to
- * https://odml.pa.googleapis.com/v1/log and has no option to turn that off. A page that must not
- * do so needs a Content-Security-Policy whose connect-src omits that host, as dev/tracking.html
- * does; MediaPipe then drops the metrics and tracking is unaffected.
+ * https://odml.pa.googleapis.com/v1/log and has no option to turn that off. The page's
+ * Content-Security-Policy blocks it, in the workers too because of how lanes.ts starts them.
  */
-import type { FaceLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
+import type { Delegate, Task } from './detectors';
+import { createMainLane, createWorkerLane, type Lane } from './lanes';
 
 const MODEL_BASE_URL = 'https://storage.googleapis.com/mediapipe-models';
-const FACE_MODEL = {
-  url: `${MODEL_BASE_URL}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
-  approxBytes: 3_760_000,
+const model = (path: string, name: string, approxBytes: number) =>
+  ({ url: `${MODEL_BASE_URL}/${path}/${name}/float16/1/${name}.task`, approxBytes });
+
+export const MODELS = {
+  face: model('face_landmarker', 'face_landmarker', 3_760_000),
+  poseFull: model('pose_landmarker', 'pose_landmarker_full', 9_400_000),
+  poseLite: model('pose_landmarker', 'pose_landmarker_lite', 5_780_000),
+  hands: model('hand_landmarker', 'hand_landmarker', 7_820_000),
 };
-const POSE_MODEL = {
-  url: `${MODEL_BASE_URL}/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task`,
-  approxBytes: 5_780_000,
-};
+export type ModelName = keyof typeof MODELS;
+
 const STALL_MS = 30_000;
 /** Share of the progress bar given to downloading; the rest is start-up. */
 const DOWNLOAD_SHARE = 0.85;
-
-export type Delegate = 'GPU' | 'CPU';
-export interface ModelBytes { face: Uint8Array; pose: Uint8Array }
-export interface Landmarkers { face: FaceLandmarker; pose: PoseLandmarker; delegate: Delegate }
 
 async function download(
   { url, approxBytes }: { url: string; approxBytes: number },
@@ -59,19 +58,26 @@ async function download(
   }
 }
 
-export async function downloadModels(onProgress: (progress: number) => void): Promise<ModelBytes> {
-  const parts = [FACE_MODEL, POSE_MODEL].map((m) => ({ loaded: 0, total: m.approxBytes }));
-  const report = (i: number) => (loaded: number, total: number) => {
-    parts[i] = { loaded, total };
-    const sum = (key: 'loaded' | 'total') => parts[0][key] + parts[1][key];
-    onProgress((DOWNLOAD_SHARE * sum('loaded')) / sum('total'));
-  };
+const cache = new Map<ModelName, Uint8Array>();
+
+/** Kept in memory, so a retry only fetches what is still missing. */
+export async function downloadModels(
+  names: ModelName[],
+  onProgress: (progress: number) => void = () => {},
+): Promise<void> {
+  const parts = names.map((name) => {
+    const size = cache.get(name)?.length;
+    return { loaded: size ?? 0, total: size ?? MODELS[name].approxBytes };
+  });
   try {
-    const [face, pose] = await Promise.all([
-      download(FACE_MODEL, report(0)),
-      download(POSE_MODEL, report(1)),
-    ]);
-    return { face, pose };
+    await Promise.all(names.map(async (name, i) => {
+      if (cache.has(name)) return;
+      cache.set(name, await download(MODELS[name], (loaded, total) => {
+        parts[i] = { loaded, total };
+        const sum = (key: 'loaded' | 'total') => parts.reduce((n, p) => n + p[key], 0);
+        onProgress((DOWNLOAD_SHARE * sum('loaded')) / sum('total'));
+      }));
+    }));
   } catch (cause) {
     throw new Error(
       'Could not download the motion-tracking files. Check your internet connection and try again.',
@@ -80,41 +86,8 @@ export async function downloadModels(onProgress: (progress: number) => void): Pr
   }
 }
 
-async function create(bytes: ModelBytes, delegate: Delegate): Promise<Landmarkers> {
-  const { FaceLandmarker, FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
-  const wasmUrl = new URL(`${import.meta.env.BASE_URL}mediapipe/wasm`, document.baseURI).href;
-  const fileset = await FilesetResolver.forVisionTasks(wasmUrl);
-  let face: FaceLandmarker | undefined;
-  let pose: PoseLandmarker | undefined;
-  try {
-    // slice(): MediaPipe may take ownership of the buffer, and a CPU retry needs it again.
-    face = await FaceLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetBuffer: bytes.face.slice(), delegate },
-      runningMode: 'VIDEO',
-      numFaces: 1,
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: true,
-    });
-    pose = await PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetBuffer: bytes.pose.slice(), delegate },
-      runningMode: 'VIDEO',
-      numPoses: 1,
-    });
-    // A broken GPU often shows only on first use. This also gets shader compilation over with.
-    const blank = document.createElement('canvas');
-    blank.width = blank.height = 256;
-    blank.getContext('2d')!.fillRect(0, 0, 256, 256);
-    face.detectForVideo(blank, 1);
-    pose.detectForVideo(blank, 1).close();
-    return { face, pose, delegate };
-  } catch (error) {
-    face?.close();
-    pose?.close();
-    throw error;
-  }
-}
-
-export async function createLandmarkers(bytes: ModelBytes, delegates: Delegate[]): Promise<Landmarkers> {
+/** Name of the graphics chip. Throws a readable error when there is none to use. */
+export function graphicsName(): string {
   // MediaPipe reads video frames through WebGL, even when the CPU does the inference.
   const probe = document.createElement('canvas').getContext('webgl2');
   if (!probe) {
@@ -123,19 +96,37 @@ export async function createLandmarkers(bytes: ModelBytes, delegates: Delegate[]
         'Turn on hardware acceleration in the browser settings, or try another browser.',
     );
   }
+  const info = probe.getExtension('WEBGL_debug_renderer_info');
+  const name = String(probe.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
   probe.getExtension('WEBGL_lose_context')?.loseContext();
+  return name;
+}
 
-  let cause: unknown;
-  for (const delegate of delegates) {
+/** Worker first, then the main thread. The model must have been downloaded. */
+export async function createLane(
+  task: Task,
+  name: ModelName,
+  delegates: Delegate[],
+  allowWorker = true,
+): Promise<Lane> {
+  const setup = {
+    task, model: cache.get(name)!, delegates, inWorker: false,
+    wasmUrl: new URL(`${import.meta.env.BASE_URL}mediapipe/wasm`, document.baseURI).href,
+  };
+  if (allowWorker && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
     try {
-      return await create(bytes, delegate);
+      return await createWorkerLane(setup);
     } catch (error) {
-      cause = error;
-      console.warn(`Motion tracking could not start on the ${delegate}.`, error);
+      console.warn(`${task} tracking is using the main thread.`, error);
     }
   }
-  throw new Error(
-    'Motion tracking could not start in this browser. Try the latest Chrome, Edge or Safari.',
-    { cause },
-  );
+  try {
+    // Off the workers the GPU is the better choice everywhere: it blocks drawing for less time.
+    return await createMainLane({ ...setup, delegates: ['GPU', 'CPU'] });
+  } catch (cause) {
+    throw new Error(
+      'Motion tracking could not start in this browser. Try the latest Chrome, Edge or Safari.',
+      { cause },
+    );
+  }
 }

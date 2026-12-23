@@ -3,7 +3,7 @@ import type { SceneInstance, Vec3 } from '../core/types';
 import { Props, ball, box, cone, cyl, disposeScene, extrude, fairyLights, gem, faceLight, keyLight, planks, rimLight, rng, starShape, swag, tiled, torus } from './kit';
 import { blocks, candyCane, drum, nutcracker, present, rings, rocket, teddy, toyBall } from './toys';
 
-const WALL = -1.65;
+const WALL = -2.2; // room for him to step back
 
 /** A toothed wheel in the XY plane. */
 function gear(radius: number, teeth: number, color: string): Group {
@@ -90,7 +90,7 @@ export function workshop(): SceneInstance {
   for (const z of [0.052, 0.148]) p.add(box(6, 0.012, 0.012), '#b9bec9', [0, trackY + 0.028, WALL + z], [0, 0, 0], 1, 'gloss');
 
   // workbench with half-built toys
-  p.at([-1.45, 0, -0.85], 0.35, 1, () => {
+  p.at([-2.15, 0, -1.55], 0.25, 1, () => {
     p.add(box(1.0, 0.09, 0.55), '#c08a4c', [0, 0.74, 0]);
     for (const x of [-0.43, 0.43]) for (const z of [-0.2, 0.2]) p.add(box(0.09, 0.72, 0.09), '#6b3f1f', [x, 0.36, z]);
     p.add(box(0.9, 0.06, 0.4), '#8a5a30', [0, 0.3, 0]);
@@ -103,19 +103,19 @@ export function workshop(): SceneInstance {
   });
 
   // sacks and parcels
-  p.add(ball(0.3), '#a9772f', [2.0, 0.27, -0.85], [0, 0, 0], [1, 1.05, 0.9]);
-  p.add(cyl(0.13, 0.09, 0.16), '#a9772f', [2.0, 0.63, -0.85]);
-  p.add(torus(0.1, 0.022), '#7a1f28', [2.0, 0.58, -0.85], [Math.PI / 2, 0, 0]);
-  present(p, [1.6, 0, -0.55], 0.26, 0.24, 0.26, '#2f7fd1', '#f4f0e6', 0.5);
-  candyCane(p, [2.45, 0, -0.9], 1.3, -1);
-  candyCane(p, [-2.4, 0, -0.7], 1.2, 1);
+  p.add(ball(0.3), '#a9772f', [2.15, 0.27, -1.6], [0, 0, 0], [1, 1.05, 0.9]);
+  p.add(cyl(0.13, 0.09, 0.16), '#a9772f', [2.15, 0.63, -1.6]);
+  p.add(torus(0.1, 0.022), '#7a1f28', [2.15, 0.58, -1.6], [Math.PI / 2, 0, 0]);
+  present(p, [1.6, 0, -1.55], 0.26, 0.24, 0.26, '#2f7fd1', '#f4f0e6', 0.5);
+  candyCane(p, [2.6, 0, -1.5], 1.3, -1);
+  candyCane(p, [-2.8, 0, -1.5], 1.2, 1);
 
   // overhead bunting
-  const bunting = [...swag([-2.8, 2.67, -1.4], [0, 2.62, -1.4], 0.1, 14), ...swag([0, 2.62, -1.4], [2.8, 2.67, -1.4], 0.1, 14)];
+  const bunting = [...swag([-3.0, 2.76, -1.7], [0, 2.7, -1.7], 0.1, 15), ...swag([0, 2.7, -1.7], [3.0, 2.76, -1.7], 0.1, 15)];
   bunting.forEach(([x, y, z], i) => p.add(cone(0.085, 0.17, 3), ['#c4242f', '#f4f0e6', '#2e8b57', '#f2b632'][i % 4], [x, y - 0.08, z], [Math.PI, 0, 0], [1, 1, 0.12]));
 
   // hanging lamps
-  const lamps: Vec3[] = [[-0.66, 2.24, -0.7], [0.68, 2.28, -0.7]];
+  const lamps: Vec3[] = [[-0.68, 2.3, -1.5], [0.7, 2.34, -1.5]];
   for (const [x, y, z] of lamps) {
     p.add(cyl(0.008, 0.008, 1.5), '#2a1a10', [x, y + 0.85, z]);
     p.add(cyl(0.05, 0.17, 0.15), '#1f6b52', [x, y + 0.05, z], [0, 0, 0], 1, 'gloss');

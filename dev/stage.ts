@@ -27,7 +27,13 @@ try {
 } catch (error) {
   console.warn('demo source unavailable', error);
 }
-stage.setPerformanceSource(demo);
+/** Sliders override the demo's body placement. */
+const body = { on: false, x: 0, y: 0, scale: 1 };
+stage.setPerformanceSource((now) => {
+  const frame = demo?.(now);
+  if (!frame) return null;
+  return body.on ? { ...frame, body: { confidence: 1, x: body.x, y: body.y, scale: body.scale, yaw: 0 } } : frame;
+});
 
 const photo = (() => {
   const c = document.createElement('canvas');
@@ -59,6 +65,12 @@ for (const [label, gift] of gifts) button(label, () => void stage.revealGift(gif
 button('hide gift', () => stage.hideGift());
 button('wave', () => stage.playGesture('wave'));
 button('laugh', () => stage.playGesture('laugh'));
+for (const [key, min, max] of [['x', -1, 1], ['y', -0.6, 0.6], ['scale', 0.8, 1.35]] as const) {
+  const slider = Object.assign(document.createElement('input'), { type: 'range', min: String(min), max: String(max), step: '0.01', value: String(body[key]) });
+  slider.oninput = () => { body.on = true; body[key] = Number(slider.value); };
+  bar.append(`body ${key}`, slider);
+}
+button('demo body', () => { body.on = false; });
 const readout = document.createElement('span');
 bar.append(readout);
 setInterval(() => {
@@ -67,4 +79,4 @@ setInterval(() => {
 }, 500);
 
 stage.start();
-Object.assign(window, { stage, scenes, gifts, santa });
+Object.assign(window, { stage, scenes, gifts, santa, body });

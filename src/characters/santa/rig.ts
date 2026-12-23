@@ -3,13 +3,15 @@ import { Bone, Matrix4, Skeleton, Vector3 } from 'three';
 import { smoothstep, gauss, clamp01 } from './math';
 import { EYE, HEAD } from './shape';
 import type { SkinFn } from './geometry';
+import { FINGER_SHAPES, jointAt, JOINTS } from './hands';
 
 export const ARM_BONES = 7;
 /** Bone positions along the arm: 0 shoulder, 0.5 elbow, 1 wrist. */
 export const ARM_S = [0, 0.24, 0.39, 0.5, 0.61, 0.76, 1] as const;
-export const UPPER = 0.215;
-export const FORE = 0.215;
+export const UPPER = 0.25;
+export const FORE = 0.25;
 export const HAT_BONES = 5;
+export const FOOT_X = 0.142;
 
 export const SHOULDER = new Vector3(0.222, 0.905, 0.0);
 /** Bind direction of the left arm: a relaxed A-pose. */
@@ -20,16 +22,17 @@ export const HAT_SPINE = [
   new Vector3(0.09, 0.437, -0.028), new Vector3(0.188, 0.43, -0.008), new Vector3(0.272, 0.35, 0.02), new Vector3(0.314, 0.245, 0.045),
 ];
 
-const BONES = [
+const BONES: string[] = [
   'root', 'hips', 'spine', 'chest', 'belly', 'neck', 'head', 'beard', 'browL', 'browR', 'eyeL', 'eyeR',
   'lidUL', 'lidUR', 'lidDL', 'lidDR', 'hat0', 'hat1', 'hat2', 'hat3', 'hat4', 'pompom',
   'armL0', 'armL1', 'armL2', 'armL3', 'armL4', 'armL5', 'armL6', 'handL',
-  'armR0', 'armR1', 'armR2', 'armR3', 'armR4', 'armR5', 'armR6', 'handR',
-] as const;
-export type BoneName = (typeof BONES)[number];
-export const B = Object.fromEntries(BONES.map((n, i) => [n, i])) as Record<BoneName, number>;
+  'armR0', 'armR1', 'armR2', 'armR3', 'armR4', 'armR5', 'armR6', 'handR', 'footL', 'footR',
+  // Fingers: f + side + finger (thumb..pinky) + joint, contiguous per hand.
+  ...['L', 'R'].flatMap((n) => FINGER_SHAPES.flatMap((_, f) => Array.from({ length: JOINTS }, (_unused, j) => `f${n}${f}${j}`))),
+];
+export const B: Record<string, number> = Object.fromEntries(BONES.map((n, i) => [n, i]));
 
-const PARENT: Partial<Record<BoneName, BoneName>> = {
+const PARENT: Record<string, string> = {
   hips: 'root', spine: 'hips', chest: 'spine', belly: 'spine', neck: 'chest', head: 'neck', beard: 'head',
   browL: 'head', browR: 'head', eyeL: 'head', eyeR: 'head', lidUL: 'head', lidUR: 'head', lidDL: 'head', lidDR: 'head',
   hat0: 'head', hat1: 'hat0', hat2: 'hat1', hat3: 'hat2', hat4: 'hat3', pompom: 'hat4',
@@ -44,7 +47,7 @@ export const armBind = (side: number, s: number, out: Vector3) => {
 };
 
 export function createRig() {
-  const at = {} as Record<BoneName, Vector3>;
+  const at: Record<string, Vector3> = {};
   at.root = new Vector3();
   at.hips = new Vector3(0, 0.3, 0);
   at.spine = new Vector3(0, 0.48, 0);
@@ -58,10 +61,17 @@ export function createRig() {
     at[`eye${n}`] = rel(s * EYE.x, EYE.y, EYE.z);
     at[`lidU${n}`] = at[`eye${n}`].clone();
     at[`lidD${n}`] = at[`eye${n}`].clone();
-    for (let i = 0; i < ARM_BONES; i++) at[`arm${n}${i}` as BoneName] = armBind(s, ARM_S[i]!, new Vector3());
+    for (let i = 0; i < ARM_BONES; i++) at[`arm${n}${i}` ] = armBind(s, ARM_S[i]!, new Vector3());
     at[`hand${n}`] = armBind(s, 1, new Vector3());
+    at[`foot${n}`] = new Vector3(s * FOOT_X, 0, 0);
+    for (let f = 0; f < FINGER_SHAPES.length; f++) for (let j = 0; j < JOINTS; j++) {
+      const p = jointAt(f, j, new Vector3());
+      p.x *= -s;
+      at[`f${n}${f}${j}`] = p.add(at[`hand${n}`]);
+      PARENT[`f${n}${f}${j}`] = j ? `f${n}${f}${j - 1}` : `hand${n}`;
+    }
   }
-  for (let i = 0; i < HAT_BONES; i++) at[`hat${i}` as BoneName] = HAT_SPINE[i + 1]!.clone().add(HEAD);
+  for (let i = 0; i < HAT_BONES; i++) at[`hat${i}` ] = HAT_SPINE[i + 1]!.clone().add(HEAD);
   at.pompom = HAT_SPINE[6]!.clone().add(HEAD);
 
   const bones = BONES.map((n) => { const b = new Bone(); b.name = n; return b; });

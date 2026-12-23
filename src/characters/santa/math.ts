@@ -105,3 +105,9 @@ export function curve3(pts: readonly Vector3[], t: number, out: Vector3): Vector
     (a ? a[k] : 2 * b[k] - c[k]) * wa + b[k] * wb + c[k] * wc + (d ? d[k] : 2 * c[k] - b[k]) * wd;
   return out.set(at('x'), at('y'), at('z'));
 }
+
+/** Exact up to 70% of the limit, then eases into it. */
+export const kneeLimit = (x: number, limit: number) => {
+  const k = limit * 0.7, a = Math.abs(x);
+  return a <= k ? x : Math.sign(x) * (k + (limit - k) * Math.tanh((a - k) / (limit - k)));
+};

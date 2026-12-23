@@ -2,7 +2,7 @@
 
 Make a free video of Santa greeting your child by name: https://harsha-nimmagadda.github.io/santa-video-studio/
 
-Perform in front of a camera, or upload a video, and an animated 3D Santa copies your face, head and arms.
+Perform in front of a camera, or upload a video, and an animated 3D Santa copies your face, arms and fingers, and moves around the picture with you.
 Everything runs in the browser; footage, names and photos stay on the device.
 
     pnpm install

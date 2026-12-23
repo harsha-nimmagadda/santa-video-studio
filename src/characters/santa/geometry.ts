@@ -41,6 +41,8 @@ export interface GridOptions {
   ref?: Vector3;
   /** ...or towards this direction. */
   facing?: Vector3;
+  /** Share of the rows (from v = 0) that cast shadows; default all. */
+  cast?: number;
 }
 
 const v0 = new Vector3(), v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3();
@@ -52,7 +54,9 @@ export class PartBuilder {
   private col: number[] = [];
   private si: number[] = [];
   private sw: number[] = [];
+  /** Shadow casters come first in the index, so the shadow pass can draw just those. */
   private idx: number[] = [];
+  private idxQuiet: number[] = [];
   private mPos: number[][] = [];
   private mNor: number[][] = [];
   private readonly skinOut = new SkinOut();
@@ -62,6 +66,8 @@ export class PartBuilder {
   }
 
   get count() { return this.pos.length / 3; }
+  /** Number of indices to draw in the shadow pass. */
+  get casting() { return this.idx.length; }
 
   grid(o: GridOptions) {
     const { nu, nv } = o;
@@ -110,7 +116,8 @@ export class PartBuilder {
       p.set(base[k]!, base[k + 1]!, base[k + 2]!);
       this.vertex(p, nBase[k]!, nBase[k + 1]!, nBase[k + 2]!, ...uvAt(p, i / nu, j / nv), o.color, i / nu, j / nv, o.skin, c);
     }
-    for (const t of tris) this.idx.push(start + t);
+    const casting = Math.round((o.cast ?? 1) * nv) * nu * 6;
+    tris.forEach((t, i) => (i < casting ? this.idx : this.idxQuiet).push(start + t));
     if (this.morphing) SHAPES.forEach((shape, m) => {
       const mp = this.mPos[m]!, mn = this.mNor[m]!;
       if (!o.morph) { for (let i = 0; i < count * 3; i++) { mp.push(0); mn.push(0); } return; }
@@ -121,7 +128,7 @@ export class PartBuilder {
   }
 
   /** Mesh an implicit surface with surface nets. `place` maps sculpting space to the bind pose. */
-  implicit(sdf: Sdf, min: Vector3, max: Vector3, cell: number, color: ColorFn | Color, skin: SkinFn, place?: (p: Vector3, isNormal: boolean) => void, uvScale = 12) {
+  implicit(sdf: Sdf, min: Vector3, max: Vector3, cell: number, color: ColorFn | Color, skin: SkinFn, place?: (p: Vector3, isNormal: boolean) => void, uvScale = 12, casts = true) {
     const nx = Math.ceil((max.x - min.x) / cell), ny = Math.ceil((max.y - min.y) / cell), nz = Math.ceil((max.z - min.z) / cell);
     const sx = nx + 1, sxy = sx * (ny + 1);
     const f = new Float32Array(sxy * (nz + 1));
@@ -132,6 +139,7 @@ export class PartBuilder {
     const start = this.count;
     const p = new Vector3(), n = new Vector3(), c = new Color();
     let made = 0;
+    const index = casts ? this.idx : this.idxQuiet;
     const flipped = place !== undefined && isMirror(place);
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const o = i + j * sx + k * sxy;
@@ -162,8 +170,8 @@ export class PartBuilder {
     }
     const quad = (a: number, b: number, d: number, e: number, flip: boolean) => {
       const q = [ids[a]!, ids[b]!, ids[d]!, ids[e]!].map((i) => i + start);
-      if (flip === flipped) this.idx.push(q[0]!, q[2]!, q[1]!, q[0]!, q[3]!, q[2]!);
-      else this.idx.push(q[0]!, q[1]!, q[2]!, q[0]!, q[2]!, q[3]!);
+      if (flip === flipped) index.push(q[0]!, q[2]!, q[1]!, q[0]!, q[3]!, q[2]!);
+      else index.push(q[0]!, q[1]!, q[2]!, q[0]!, q[2]!, q[3]!);
     };
     for (let k = 1; k < nz; k++) for (let j = 1; j < ny; j++) for (let i = 1; i < nx; i++) {
       const o = i + j * sx + k * sxy;
@@ -184,8 +192,8 @@ export class PartBuilder {
     g.setAttribute('color', new Float32BufferAttribute(this.col, 3));
     g.setAttribute('skinIndex', new Uint16BufferAttribute(this.si, 4));
     g.setAttribute('skinWeight', new Float32BufferAttribute(this.sw, 4));
-    g.setIndex(new BufferAttribute(new Uint16Array(this.idx), 1));
-    if (this.count > 65535) g.setIndex(new BufferAttribute(new Uint32Array(this.idx), 1));
+    const index = [...this.idx, ...this.idxQuiet];
+    g.setIndex(new BufferAttribute(this.count > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
     if (this.morphing) {
       g.morphTargetsRelative = true;
       g.morphAttributes.position = this.mPos.map((a) => new Float32BufferAttribute(a, 3));

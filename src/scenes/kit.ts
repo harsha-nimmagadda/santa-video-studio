@@ -192,6 +192,7 @@ export function rimLight(color: string, intensity: number, pos: Vec3 = [1.8, 2.6
 export function faceLight(color = '#fff2e4', intensity = 0.8): PointLight {
   const l = new PointLight(color, intensity, 2.4, 1);
   l.position.set(-0.3, 1.45, 1.35);
+  l.userData.followsCharacter = true;
   return l;
 }
 

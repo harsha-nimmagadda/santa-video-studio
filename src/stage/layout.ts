@@ -8,21 +8,20 @@ export interface Layout {
   viewHeight: number;
   lookY: number;
   title: { bottom: number; maxWidth: number; maxHeight: number; fontSize: number };
-  /** boxLeaves: the empty box shrinks away once the card is out, where there is no room for both. */
-  gift: { u: number; boxV: number; boxSize: number; cardV: number; cardHeight: number; boxLeaves?: boolean };
+  gift: { u: number; boxV: number; boxSize: number; cardV: number; cardHeight: number };
 }
 
 export const LAYOUTS: Record<AspectRatio, Layout> = {
   '16:9': {
     width: 1280, height: 720, viewHeight: 1.955, lookY: 1.14,
     title: { bottom: 0.002, maxWidth: 0.62, maxHeight: 0.18, fontSize: 0.072 },
-    gift: { u: 0.815, boxV: 0.2, boxSize: 0.17, cardV: 0.6, cardHeight: 0.56 },
+    gift: { u: 0.84, boxV: 0.2, boxSize: 0.16, cardV: 0.55, cardHeight: 0.52 },
   },
-  // Thigh-up so his mouth and eyes read on a phone; an open gift sits over his belly.
+  // Thigh-up so his mouth and eyes read on a phone, just wide enough for a wave beside the head.
   '9:16': {
-    width: 720, height: 1280, viewHeight: 1.9, lookY: 1.22,
+    width: 720, height: 1280, viewHeight: 2.25, lookY: 1.3,
     title: { bottom: 0.028, maxWidth: 0.92, maxHeight: 0.13, fontSize: 0.043 },
-    gift: { u: 0.765, boxV: 0.2, boxSize: 0.085, cardV: 0.292, cardHeight: 0.235, boxLeaves: true },
+    gift: { u: 0.775, boxV: 0.19, boxSize: 0.08, cardV: 0.272, cardHeight: 0.215 },
   },
   '1:1': {
     width: 1080, height: 1080, viewHeight: 2.08, lookY: 1.24,

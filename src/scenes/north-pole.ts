@@ -125,7 +125,7 @@ export function northPole(): SceneInstance {
   for (const [a, b] of eaves) lights.push(...swag(a, b, 0.02, 10).map(([x, y, z]): Vec3 => [cabin[0] + x * c + z * s, cabin[1] + y, cabin[2] - x * s + z * c]));
 
   // sleigh loaded with presents
-  p.at([1.55, snowHeight(1.55, -1.5), -1.5], -0.42, 0.92, () => {
+  p.at([1.8, snowHeight(1.8, -2.15), -2.15], -0.42, 0.95, () => {
     const side: [number, number][] = [[-0.62, 0.3], [0.38, 0.3], [0.56, 0.4], [0.66, 0.66], [0.6, 0.76], [0.45, 0.62], [0.3, 0.56], [-0.28, 0.56], [-0.46, 0.66], [-0.6, 0.86], [-0.72, 0.82], [-0.7, 0.5]];
     for (const z of [-0.26, 0.26]) {
       p.add(extrude(side, 0.05, 0.015), '#b5202f', [0, 0, z], [0, 0, 0], 1, 'gloss');
@@ -144,7 +144,7 @@ export function northPole(): SceneInstance {
   });
 
   // snowman
-  p.at([-1.68, 0, -1.0], 0.4, 1, () => {
+  p.at([-1.85, 0, -1.6], 0.4, 1, () => {
     p.add(ball(0.27), '#eef4ff', [0, 0.23, 0]);
     p.add(ball(0.19), '#eef4ff', [0, 0.62, 0]);
     p.add(ball(0.14), '#eef4ff', [0, 0.9, 0]);
@@ -162,15 +162,15 @@ export function northPole(): SceneInstance {
   });
 
   // candy cane path, lamp post and foreground drifts
-  for (const [x, z] of [[-1.05, -0.55], [1.05, -0.7], [-1.0, -2.3], [1.0, -2.5], [-0.9, -3.4], [0.95, -3.6]]) candyCane(p, [x, snowHeight(x, z), z], 0.72, x < 0 ? 1 : -1);
-  p.add(cyl(0.025, 0.035, 1.75), '#1c2236', [-2.15, 0.87, -1.2]);
-  p.add(box(0.18, 0.22, 0.18, 0.02), '#ffcf6e', [-2.15, 1.85, -1.2], [0, 0, 0], 1, 'glow');
-  p.add(cone(0.18, 0.14, 4), '#1c2236', [-2.15, 2.03, -1.2], [0, Math.PI / 4, 0]);
+  for (const [x, z] of [[-1.05, -1.55], [1.05, -1.6], [-1.0, -2.3], [1.0, -2.5], [-0.9, -3.4], [0.95, -3.6]]) candyCane(p, [x, snowHeight(x, z), z], 0.72, x < 0 ? 1 : -1);
+  p.add(cyl(0.025, 0.035, 1.75), '#1c2236', [-2.55, 0.87, -1.7]);
+  p.add(box(0.18, 0.22, 0.18, 0.02), '#ffcf6e', [-2.55, 1.85, -1.7], [0, 0, 0], 1, 'glow');
+  p.add(cone(0.18, 0.14, 4), '#1c2236', [-2.55, 2.03, -1.7], [0, Math.PI / 4, 0]);
   for (let i = 0; i < 26; i++) {
     const x = (r() > 0.5 ? 1 : -1) * (0.8 + r() * 2.2), z = -3 + r() * 3.4;
     p.add(gem(0.1 + r() * 0.16, 2), '#d4e2fb', [x, snowHeight(x, z) - 0.04, z], [0, 0, 0], [1.6, 0.45, 1.2]);
   }
-  present(p, [-0.95, 0, -0.9], 0.2, 0.18, 0.2, '#7a3f9d', '#f2c14e', 0.4);
+  present(p, [-0.95, 0, -1.6], 0.2, 0.18, 0.2, '#7a3f9d', '#f2c14e', 0.4);
   scene.add(p.build());
 
   const bulbs = fairyLights(lights, 0.028);
@@ -188,7 +188,7 @@ export function northPole(): SceneInstance {
   const cabinLight = new PointLight('#ffb45a', 3, 4, 1.5);
   cabinLight.position.set(cabin[0] + 0.25, cabin[1] + 0.6, cabin[2] + 0.95);
   const lampLight = new PointLight('#ffc46a', 2.4, 3.5, 1.6);
-  lampLight.position.set(-2.0, 1.8, -0.95);
+  lampLight.position.set(-2.4, 1.8, -1.45);
   scene.add(new HemisphereLight('#8fb0ff', '#3c4a6e', 0.85), keyLight('#ffe4c8', 1.8), rimLight('#9fe6e6', 1.7, [1.4, 2.6, -2.4]), cabinLight, lampLight);
 
   scene.add(faceLight('#fff0e2', 0.8));

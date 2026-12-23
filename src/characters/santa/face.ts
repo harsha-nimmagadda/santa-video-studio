@@ -16,7 +16,7 @@ export function buildHead(skin: PartBuilder) {
   const still = new Map<number, Vector3>(); // unmorphed surface, reused by every shape that leaves the skin alone
   const d = V(0, 0, 0), core = CORE.clone().add(HEAD);
   skin.grid({
-    nu: 80, nv: 46, closedU: true, morph: true, ref: HEAD, skin: rigid(B.head),
+    nu: 80, nv: 46, closedU: true, morph: true, cast: 0.37, ref: HEAD, skin: rigid(B.head),
     pos(u, v, s, out) {
       const a = u * Math.PI * 2, phi = Math.PI * Math.pow(v, 1.15);
       const key = u + v * 1000, known = still.get(key);
@@ -46,6 +46,7 @@ export function buildHead(skin: PartBuilder) {
         p.set(side * x, p.y, z);
         if (!isNormal) p.add(HEAD).add(V(side * 0.228, 0.0, -0.022));
       },
+      12, false,
     );
     buildLids(skin, side);
   }
@@ -60,7 +61,7 @@ function buildLids(skin: PartBuilder, side: number) {
     const bone = up > 0 ? B[`lidU${n}`] : B[`lidD${n}`];
     const r = EYE.r * (up > 0 ? 1.085 : 1.065);
     skin.grid({
-      nu: 24, nv: 9, ref: centre, skin: rigid(bone),
+      nu: 24, nv: 9, ref: centre, cast: 0, skin: rigid(bone),
       // u sweeps corner to corner across the front, v from the edge over the top.
       pos(u, v, _s, out) {
         const a = lerp(-0.18, Math.PI + 0.18, u), e = v * 1.9;
@@ -71,7 +72,7 @@ function buildLids(skin: PartBuilder, side: number) {
     });
     const t = up > 0 ? 0.0062 : 0.0032;
     skin.grid({ // rounded rim, dark like lashes on the upper lid
-      nu: 24, nv: 7, skin: rigid(bone),
+      nu: 24, nv: 7, cast: 0, skin: rigid(bone),
       pos(u, v, _s, out) {
         const a = lerp(-0.1, Math.PI + 0.1, u), b = v * Math.PI * 2;
         const w = t * (0.45 + 0.55 * Math.sin(clamp01(u) * Math.PI));
@@ -168,6 +169,7 @@ interface Lock {
   nv?: number;
   /** 0..1 darkness at the root. */
   shade?: number;
+  cast?: boolean;
   /** Width along the lock. */
   profile?: readonly number[];
 }
@@ -188,7 +190,7 @@ function addLock(hair: PartBuilder, o: Lock) {
   }
   const profile = o.profile ?? LOCK_PROFILE;
   hair.grid({
-    nu, nv, closedU: true, morph: o.morph, uv: [2, 1],
+    nu, nv, closedU: true, morph: o.morph, cast: o.cast ? 1 : 0, uv: [2, 1],
     skin: (p, out) => o.skin(p, out),
     pos(u, v, s, out) {
       const j = Math.round(v * nv), a = u * Math.PI * 2;
@@ -279,7 +281,7 @@ export function buildMoustache(hair: PartBuilder) {
   const front = V(0, 0.15, 1);
   for (const s of [1, -1]) {
     const lock = (pts: number[][], width: number, thickness: number, profile: number[], shade = 0.3) => addLock(hair, {
-      path: pts.map(([x, y, z]) => V(s * x!, y!, z!)), width, thickness, profile, shade, normal: V(s * 0.35, front.y, 1), morph: true, skin: rigid(B.head), nu: 16, nv: 16,
+      path: pts.map(([x, y, z]) => V(s * x!, y!, z!)), width, thickness, profile, shade, normal: V(s * 0.35, front.y, 1), morph: true, skin: rigid(B.head), nu: 16, nv: 16, cast: width > 0.05,
     });
     lock([[0.0, -0.086, 0.236], [0.05, -0.1, 0.246], [0.1, -0.122, 0.226], [0.15, -0.128, 0.198], [0.186, -0.104, 0.176], [0.196, -0.072, 0.168]], 0.052, 0.05, [0.5, 0.95, 1, 0.9, 0.62, 0.36, 0.05]);
     lock([[0.0, -0.078, 0.246], [0.045, -0.084, 0.256], [0.092, -0.1, 0.24], [0.135, -0.102, 0.204], [0.16, -0.078, 0.18], [0.158, -0.056, 0.176]], 0.044, 0.044, [0.55, 0.95, 1, 0.88, 0.6, 0.34, 0.05], 0.2);

@@ -37,6 +37,13 @@ export function buildSanta() {
     mesh.frustumCulled = false; // bind-pose bounds are wrong once posed
     mesh.castShadow = name !== 'glint' && name !== 'eyes' && name !== 'mouth';
     mesh.receiveShadow = name !== 'glint';
+    // Curls, fringes and other fine detail add nothing to a soft shadow: draw only the main shapes there.
+    const casting = parts[name].casting, total = geometry.index!.count;
+    if (!casting) mesh.castShadow = false;
+    else if (casting < total) {
+      mesh.onBeforeShadow = () => geometry.setDrawRange(0, casting);
+      mesh.onAfterShadow = () => geometry.setDrawRange(0, Infinity);
+    }
     if (geometry.morphAttributes.position) morphMeshes.push(mesh);
     root.add(mesh);
     mesh.bind(rig.skeleton, mesh.matrixWorld);

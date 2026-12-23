@@ -5,7 +5,7 @@ import type { SceneInstance, Vec3 } from '../core/types';
 import { Props, ball, box, canvasTexture, cone, cyl, disposeScene, extrude, fairyLights, gem, faceLight, keyLight, planks, rimLight, rng, starShape, swag, tiled, torus } from './kit';
 import { present, teddy } from './toys';
 
-const WALL = -1.75;
+const WALL = -2.35; // far enough back that he can step away without walking into the tree or hearth
 
 function wallpaper() {
   return canvasTexture(256, 256, (g, w, h) => {
@@ -190,7 +190,7 @@ export function fireside(): SceneInstance {
   p.add(cyl(0.018, 0.018, win.w + 0.55), '#c89a3c', [win.x, win.y + win.h / 2 + 0.12, WALL + 0.12], [0, 0, Math.PI / 2], 1, 'gloss');
 
   // tree
-  const tx = 1.3, tz = -1.05;
+  const tx = 1.45, tz = WALL + 0.52;
   p.add(cyl(0.2, 0.15, 0.24), '#8a2a2f', [tx, 0.12, tz], [0, 0, 0], 1, 'gloss');
   p.add(cyl(0.07, 0.08, 0.3), '#4a2c16', [tx, 0.35, tz]);
   const tiers: [number, number, number][] = [[0.4, 0.68, 0.62], [0.74, 0.58, 0.6], [1.06, 0.49, 0.56], [1.37, 0.39, 0.52], [1.67, 0.29, 0.46]];
@@ -214,12 +214,12 @@ export function fireside(): SceneInstance {
     p.add(ball(0.043), ['#d8263a', '#f2c14e', '#3a86d8', '#e9edf5'][i % 4], [tx + Math.sin(a) * surface(u), 0.5 + u * 1.55, tz + Math.cos(a) * surface(u)], [0, 0, 0], 1, 'gloss');
   }
 
-  present(p, [1.04, 0, -0.62], 0.28, 0.22, 0.26, '#c62a37', '#f2c14e', 0.3);
-  present(p, [1.42, 0, -0.42], 0.22, 0.32, 0.22, '#2f6fb3', '#f4f0e6', -0.4);
-  present(p, [1.82, 0, -0.66], 0.36, 0.2, 0.3, '#2e8b57', '#e0485a', -0.2);
-  present(p, [1.08, 0.22, -0.64], 0.17, 0.14, 0.17, '#f4f0e6', '#c62a37', -0.2);
-  present(p, [-1.9, 0, -0.75], 0.34, 0.26, 0.3, '#7a3f9d', '#f2c14e', 0.35);
-  present(p, [-1.86, 0.26, -0.75], 0.2, 0.17, 0.2, '#c62a37', '#f4f0e6', -0.1);
+  present(p, [1.04, 0, -1.45], 0.28, 0.22, 0.26, '#c62a37', '#f2c14e', 0.3);
+  present(p, [1.5, 0, -1.3], 0.22, 0.32, 0.22, '#2f6fb3', '#f4f0e6', -0.4);
+  present(p, [1.96, 0, -1.45], 0.36, 0.2, 0.3, '#2e8b57', '#e0485a', -0.2);
+  present(p, [1.08, 0.22, -1.47], 0.17, 0.14, 0.17, '#f4f0e6', '#c62a37', -0.2);
+  present(p, [-2.3, 0, -1.5], 0.34, 0.26, 0.3, '#7a3f9d', '#f2c14e', 0.35);
+  present(p, [-2.26, 0.26, -1.5], 0.2, 0.17, 0.2, '#c62a37', '#f4f0e6', -0.1);
 
   // framed picture and shelf of books on the far edges for wide frames
   p.add(box(0.5, 0.4, 0.05), '#c89a3c', [-2.35, 1.72, WALL + 0.03], [0, 0, 0], 1, 'gloss');

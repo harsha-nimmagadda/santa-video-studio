@@ -50,6 +50,29 @@ function paperTexture(base: string, dot: string): CanvasTexture {
   return t;
 }
 
+/** His eyes-and-mouth area in frame fractions (u from the left, v from the bottom). */
+export interface FaceBox { u: number; bottom: number; halfWidth: number }
+
+/** +1 = screen right, -1 = screen left. */
+export type Side = 1 | -1;
+
+/** Where the card can go on one side without covering his face. */
+function fitCard(layout: Layout, side: Side, face: FaceBox): { u: number; v: number; scale: number } {
+  const h = layout.gift.cardHeight * 1.04; // the card sits slightly in front of the z = 0 plane
+  const halfW = (h * (CARD_W / CARD_H) * layout.height) / layout.width / 2;
+  const u = side > 0 ? layout.gift.u : 1 - layout.gift.u;
+  const v = layout.gift.cardV;
+  const need = face.halfWidth + halfW;
+  if (side * (u - face.u) >= need || v + h / 2 <= face.bottom) return { u, v, scale: 1 };
+  const beside = face.u + side * need;
+  if (beside >= halfW + 0.01 && beside <= 1 - halfW - 0.01) return { u: beside, v, scale: 1 };
+  // No room beside him: slide down under his chin, shrinking a little if the title is in the way.
+  const floor = layout.title.bottom + layout.title.maxHeight;
+  const scale = Math.max(0.7, Math.min(1, (face.bottom - floor) / h));
+  const low = Math.min(v, Math.max(floor + (h * scale) / 2, face.bottom - (h * scale) / 2));
+  return { u: side > 0 ? Math.min(1 - halfW * scale - 0.01, Math.max(u, beside)) : Math.max(halfW * scale + 0.01, Math.min(u, beside)), v: low, scale };
+}
+
 /** One present and its card. Built per reveal and fully disposed afterwards. */
 class Present {
   readonly group = new Group();
@@ -61,13 +84,20 @@ class Present {
   private sparks: Points;
   private seeds = Array.from({ length: CONFETTI * 4 }, Math.random);
   private face: MeshBasicMaterial;
+  /** Side the box landed on; the card may later move to the other one. */
+  private readonly boxSide: Side;
+  private cardSide: Side;
+  private spot: { u: number; v: number; scale: number } | null = null;
+  /** 0..1 while the card hops across to the other side. */
+  private hop = 1;
   time = 0;
   /** Seconds since hide was requested, or -1. */
   leaving = -1;
   cardReady = false;
   private disposed = false;
 
-  constructor(gift: Gift) {
+  constructor(gift: Gift, side: Side) {
+    this.boxSide = this.cardSide = side;
     const paper = new MeshStandardMaterial({ map: paperTexture('#c81f34', '#f6d27a'), roughness: 0.45 });
     const ribbon = new MeshStandardMaterial({ color: '#f4c552', roughness: 0.25, metalness: 0.35 });
     const body = new Mesh(new RoundedBoxGeometry(1, 0.78, 1, 2, 0.04), paper);
@@ -131,16 +161,39 @@ class Present {
   }
 
   /** `calm` is the time the lid has been open; it only starts once the card texture exists. */
-  update(dt: number, layout: Layout): void {
+  private placeCard(dt: number, layout: Layout, face: FaceBox): { u: number; v: number; scale: number; squeeze: number } {
+    let target = fitCard(layout, this.cardSide, face);
+    // If he walks over to the card's side, it hops across to the roomier one.
+    if (this.hop >= 1 && this.time > 2.9 && this.cardSide * (face.u - 0.5) > 0.12) {
+      this.cardSide = -this.cardSide as Side;
+      this.hop = 0;
+      target = fitCard(layout, this.cardSide, face);
+    }
+    if (this.hop < 1) this.hop = Math.min(1, this.hop + dt / 0.3);
+    const ease = 1 - Math.exp(-dt * 12);
+    // Before the card is out, and at the midpoint of a hop, go straight there.
+    if (!this.spot || this.time < 1.95 || (this.hop >= 0.5 && this.hop < 1)) this.spot = { u: target.u, v: target.v, scale: target.scale };
+    else if (this.hop >= 1) {
+      this.spot.u += (target.u - this.spot.u) * ease;
+      this.spot.v += (target.v - this.spot.v) * ease;
+      this.spot.scale += (target.scale - this.spot.scale) * ease;
+    }
+    return { ...this.spot, squeeze: Math.abs(1 - 2 * this.hop) };
+  }
+
+  update(dt: number, layout: Layout, face: FaceBox): void {
     this.time = Math.min(this.time + dt, this.cardReady ? Infinity : 1.7);
     if (this.leaving >= 0) this.leaving += dt;
     const t = this.time;
     const W = (VIEW_H * layout.width) / layout.height;
-    const x = (layout.gift.u - 0.5) * W;
+    const side = this.boxSide;
+    const x = side * (layout.gift.u - 0.5) * W;
+    const card = this.placeCard(dt, layout, face);
+    const cardX = (card.u - 0.5) * W;
     const size = layout.gift.boxSize * VIEW_H;
     const boxY = (layout.gift.boxV - 0.5) * VIEW_H;
     const cardH = layout.gift.cardHeight * VIEW_H;
-    const cardY = (layout.gift.cardV - 0.5) * VIEW_H;
+    const cardY = (card.v - 0.5) * VIEW_H;
     const out = smooth(this.leaving / 0.55);
 
     // fly in along an arc, land with a squash, then shake
@@ -148,9 +201,10 @@ class Present {
     const e = 1 - Math.pow(1 - fly, 3);
     const squash = t > 0.9 && t < 1.15 ? Math.sin(((t - 0.9) / 0.25) * Math.PI) * 0.14 : 0;
     const shake = t > 1.1 && t < 1.8 ? Math.sin(t * 42) * 0.13 * Math.sin(((t - 1.1) / 0.7) * Math.PI) : 0;
-    this.box.position.set(x + (1 - e) * (W * 0.55 + size), boxY + Math.sin(fly * Math.PI) * VIEW_H * 0.22 - out * VIEW_H * 0.45, 0);
-    this.box.rotation.set(0.33, -0.55 + (1 - e) * 5, shake);
-    const gone = layout.gift.boxLeaves ? 1 - smooth((t - 2.3) / 0.5) : 1;
+    this.box.position.set(x + side * (1 - e) * (W * 0.55 + size), boxY + Math.sin(fly * Math.PI) * VIEW_H * 0.22 - out * VIEW_H * 0.45, 0);
+    this.box.rotation.set(0.33, side * (-0.55 + (1 - e) * 5), shake);
+    // The empty box bows out once the card is up, so he never walks behind it.
+    const gone = 1 - smooth((t - 2.3) / 0.5);
     const s = Math.max(1e-4, size * (1 - out * 0.4) * gone);
     this.box.scale.set(s * (1 + squash), s * (1 - squash), s * (1 + squash));
 
@@ -160,8 +214,8 @@ class Present {
     if (pop > 0) {
       const k = clamp(pop / 0.55);
       // lid tumbles up and off to the outer side, then shrinks away
-      this.lid.position.set(k * 1.1, 0.45 + Math.sin(k * Math.PI * 0.75) * 1.5, -k * 0.6);
-      this.lid.rotation.set(-k * 1.6, 0, -k * 2.4);
+      this.lid.position.set(side * k * 1.1, 0.45 + Math.sin(k * Math.PI * 0.75) * 1.5, -k * 0.6);
+      this.lid.rotation.set(-k * 1.6, 0, -side * k * 2.4);
     }
     this.lid.scale.setScalar(1 - smooth((pop - 0.45) / 0.3));
 
@@ -169,12 +223,13 @@ class Present {
     this.card.visible = this.cardReady && t > 1.95 && out < 1;
     const bob = Math.sin(t * 1.7) * 0.07 * rise;
     const cy = boxY + (cardY - boxY) * back(rise) + bob - out * VIEW_H * 0.3;
-    const cs = cardH * (0.15 + 0.85 * back(rise)) * (1 - out);
-    this.card.position.set(x, cy, 0.9);
+    const cs = cardH * card.scale * card.squeeze * (0.15 + 0.85 * back(rise)) * (1 - out);
+    // rises out of the box, then tracks its own spot
+    this.card.position.set(x + (cardX - x) * smooth(rise), cy, 0.9);
     this.card.scale.setScalar(Math.max(1e-4, cs));
     this.card.rotation.set(0, (1 - smooth(rise)) * Math.PI * 2 + Math.sin(t * 0.9) * 0.07 * rise, Math.sin(t * 1.1) * 0.02);
 
-    this.glow.position.set(x, cy, -0.5);
+    this.glow.position.set(this.card.position.x, cy, -0.5);
     this.glow.scale.setScalar(cardH * (1.55 + Math.sin(t * 2.3) * 0.06));
     this.glow.material.opacity = 0.7 * smooth(pop / 0.4) * (1 - out);
 
@@ -194,8 +249,8 @@ class Present {
         const up = (2.5 + r[i * 4 + 2] * 3.5) * size;
         const drag = 1 - Math.exp(-pop * 2);
         // thrown mostly to the outer side, away from him
-        const side = Math.cos(a);
-        v.set(x + side * (side < 0 ? 0.35 : 1) * speed * drag, y + up * drag * 1.6 - pop * pop * 0.45 * size - pop * 0.3, 1 + Math.sin(a) * 0.4);
+        const outward = Math.cos(a);
+        v.set(x + outward * (outward * this.boxSide < 0 ? 0.35 : 1) * speed * drag, y + up * drag * 1.6 - pop * pop * 0.45 * size - pop * 0.3, 1 + Math.sin(a) * 0.4);
         e.set(pop * (3 + r[i * 4 + 3] * 8), pop * (2 + r[i * 4] * 6), a);
         sc.setScalar(Math.max(1e-4, (1 - smooth((pop - 1) / 0.8)) * alive * (0.6 + size * 0.25)));
         this.confetti.setMatrixAt(i, m.compose(v, q.setFromEuler(e), sc));
@@ -266,11 +321,11 @@ export class GiftLayer {
     this.camera.updateProjectionMatrix();
   }
 
-  reveal(gift: Gift): Promise<void> {
+  reveal(gift: Gift, side: Side, face: FaceBox): Promise<void> {
     this.clear();
-    this.present = new Present(gift);
+    this.present = new Present(gift, side);
     this.scene.add(this.present.group);
-    this.present.update(0, this.layout);
+    this.present.update(0, this.layout, face);
     return new Promise((resolve) => {
       this.pending = resolve;
       // Safety net for when the render loop is paused (hidden tab, stopped stage).
@@ -283,10 +338,10 @@ export class GiftLayer {
     this.settle();
   }
 
-  update(dt: number): void {
+  update(dt: number, face: FaceBox): void {
     const p = this.present;
     if (!p) return;
-    p.update(dt, this.layout);
+    p.update(dt, this.layout, face);
     if (p.time >= OPEN_AT) this.settle();
     if (p.leaving > 0.6) this.clear();
   }

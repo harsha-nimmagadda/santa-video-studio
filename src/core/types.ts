@@ -23,6 +23,43 @@ export interface ArmPose {
   fore: Vec3;
 }
 
+/**
+ * Where the performer is in their own picture, so the character can move with them.
+ * Horizontal sign follows character space AFTER mirroring: +x is screen right.
+ */
+export interface BodyPlacement {
+  /** 0..1; ease back to centre as it approaches 0. */
+  confidence: number;
+  /** Shoulder midpoint across the source picture: -1 left edge, 0 centre, +1 right edge. Not calibrated. */
+  x: number;
+  /** Rise (+) or drop (-) from the neutral height, in shoulder widths (jumping, crouching, sitting taller). */
+  y: number;
+  /** Apparent size relative to neutral: 1 = as calibrated, 1.3 = came closer. */
+  scale: number;
+  /** Shoulder-line turn about Y, radians, same sign as head yaw. */
+  yaw: number;
+}
+
+/** Radians. 0 = straight, in line with the palm. */
+export interface FingerPose {
+  /** Knuckle (MCP) flexion towards the palm, about -0.3..1.6. */
+  base: number;
+  /** Combined middle + end joint flexion, about 0..3. */
+  curl: number;
+  /** Sideways angle within the palm plane, + away from the middle finger (thumb: away from the palm edge). */
+  spread: number;
+}
+
+export interface HandPose {
+  /** 0..1; fade to a relaxed hand as it approaches 0. Independent of ArmPose.confidence. */
+  confidence: number;
+  /** Unit vector, character space: wrist -> middle knuckle. */
+  direction: Vec3;
+  /** Unit vector, character space: out of the PALM side of the hand (not the back). */
+  palm: Vec3;
+  fingers: Record<'thumb' | 'index' | 'middle' | 'ring' | 'pinky', FingerPose>;
+}
+
 /** The 52 ARKit-style names MediaPipe emits (e.g. jawOpen, eyeBlinkLeft), each 0..1. Left/right are the CHARACTER's. */
 export type Blendshapes = Partial<Record<string, number>>;
 
@@ -34,6 +71,8 @@ export interface PerformanceFrame {
   /** Lean of the torso about Z, radians, same sign as head roll. */
   torsoRoll: number;
   arms: { left: ArmPose; right: ArmPose };
+  hands: { left: HandPose; right: HandPose };
+  body: BodyPlacement;
 }
 
 export interface TrackerOptions {
@@ -49,7 +88,7 @@ export interface Tracker {
   stop(): void;
   /** Smoothed pose to draw now; null when nothing is being tracked. Call once per rendered frame. */
   sample(nowMs: number): PerformanceFrame | null;
-  /** Re-zero head rotation to the performer's current pose. */
+  /** Re-zero head rotation, body height and body scale to the performer's current pose. */
   calibrate(): void;
   dispose(): void;
 }
@@ -59,6 +98,11 @@ export interface Character {
   readonly root: Object3D;
   /** frame === null means idle: breathing, blinking, looking around. */
   update(frame: PerformanceFrame | null, dtSeconds: number, elapsedSeconds: number): void;
+  /**
+   * World position of the feet and uniform scale. Set by the stage (which knows the framing)
+   * from PerformanceFrame.body; the character adds secondary motion such as sway and follow-through.
+   */
+  place(x: number, y: number, scale: number): void;
   /** One-shot canned gesture, blended over tracking. */
   play(gesture: 'wave' | 'laugh'): void;
   dispose(): void;

@@ -1,7 +1,9 @@
-import { ACESFilmicToneMapping, Light, Mesh, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, Group, Light, Mesh, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import type { AspectRatio, Character, CharacterDef, PerformanceFrame, SceneDef, SceneInstance, Stage } from '../core/types';
-import { GiftLayer } from './gift';
+import { type FaceBox, GiftLayer } from './gift';
+import { HandReach } from './hands';
 import { LAYOUTS, type Layout } from './layout';
+import { Placement, type Spot } from './placement';
 import { Title } from './title';
 
 /** Extras for the dev harness; the app only needs `Stage`. */
@@ -30,6 +32,15 @@ export function createStage(): DebugStage {
   const gifts = new GiftLayer(layout);
 
   let character: Character | null = null;
+  /** Carries the character's depth; `place()` handles x and y. */
+  const holder = new Group();
+  const placement = new Placement();
+  const hands = new HandReach();
+  const centre = new Vector3();
+  let spot: Spot = { x: 0, y: 0, z: 0 };
+  /** Lights that travel with him, with their authored positions. */
+  let followers: { light: Light; home: Vector3 }[] = [];
+  let armsRaised = { screenLeft: 0, screenRight: 0 };
   let set: SceneInstance | null = null;
   let source: ((nowMs: number) => PerformanceFrame | null) | null = null;
   let running = false;
@@ -60,9 +71,30 @@ export function createStage(): DebugStage {
     });
   }
 
+  const cameraDistance = () => layout.viewHeight / 2 / Math.tan((FOV * Math.PI) / 360);
+
+  function moveCharacter(frame: PerformanceFrame | null, dt: number): void {
+    spot = placement.update(frame?.body, layout, cameraDistance(), hands.reaches, dt);
+    holder.position.z = spot.z;
+    // Older characters may not implement place() yet; move the holder for them.
+    if (typeof character?.place === 'function') character.place(spot.x, spot.y, 1);
+    else holder.position.set(spot.x, spot.y, spot.z);
+    for (const { light, home } of followers) light.position.set(home.x + spot.x, home.y + spot.y, home.z + spot.z);
+  }
+
+  /** Where his eyes and mouth are in the frame, so the gift card can keep off them. */
+  function faceBox(): FaceBox {
+    camera.updateMatrixWorld();
+    const p = new Vector3();
+    const at = (dx: number, y: number) => p.set(spot.x + dx, spot.y + y, spot.z).project(camera);
+    const u = (at(0, 1.35).x + 1) / 2;
+    const bottom = (at(0, 1.04).y + 1) / 2;
+    return { u, bottom, halfWidth: Math.abs((at(0.24, 1.35).x + 1) / 2 - u) };
+  }
+
   function frameCamera(t: number): void {
-    const { viewHeight, lookY } = layout;
-    const distance = viewHeight / 2 / Math.tan((FOV * Math.PI) / 360);
+    const { lookY } = layout;
+    const distance = cameraDistance();
     camera.position.set(Math.sin(t * 0.23) * 0.02, lookY + 0.1 + Math.sin(t * 0.31) * 0.01, distance);
     camera.lookAt(0, lookY, 0);
   }
@@ -75,6 +107,7 @@ export function createStage(): DebugStage {
     title.resize(layout);
     gifts.resize(layout);
     frameCamera(elapsed);
+    moveCharacter(null, 0);
     // Resizing clears the buffer; redraw at once so a recording never captures a blank frame.
     render();
   }
@@ -88,11 +121,17 @@ export function createStage(): DebugStage {
       console.error('performance source failed', error);
       source = null;
     }
-    character?.update(frame, dt, elapsed);
-    set?.update(dt, elapsed);
     frameCamera(elapsed);
+    moveCharacter(frame, dt);
+    character?.update(frame, dt, elapsed);
+    // Measured after posing; placement uses it next frame.
+    hands.measure(centre.set(spot.x, spot.y, spot.z), 1, dt);
+    set?.update(dt, elapsed);
+    const raised = (arm: PerformanceFrame['arms']['left'] | undefined) => (arm && arm.confidence > 0.3 ? arm.upper[1] + arm.fore[1] : -2);
+    // His left arm is on screen right.
+    armsRaised = { screenLeft: raised(frame?.arms.right), screenRight: raised(frame?.arms.left) };
     title.update(dt, elapsed);
-    gifts.update(dt);
+    gifts.update(dt, faceBox());
   }
 
   function render(): void {
@@ -150,22 +189,34 @@ export function createStage(): DebugStage {
       let casts = false;
       next.root.traverse((o) => { casts ||= (o as Mesh).isMesh && o.castShadow; });
       if (!casts) next.root.traverse((o) => { if ((o as Mesh).isMesh) o.castShadow = true; });
-      set?.scene.add(next.root);
+      holder.position.set(0, 0, 0);
+      holder.add(next.root);
+      hands.bind(next.root);
+      set?.scene.add(holder);
     },
     setScene(def: SceneDef) {
       const next = def.create();
       // Detach first so disposing the old set can never touch the character.
-      character?.root.removeFromParent();
+      holder.removeFromParent();
       set?.dispose();
       set = next;
-      if (character) next.scene.add(character.root);
+      next.scene.add(holder);
+      followers = [];
+      next.scene.traverse((o) => { if (o.userData.followsCharacter) followers.push({ light: o as Light, home: o.position.clone() }); });
       applyQuality();
       next.update(0, elapsed);
     },
     setAspect,
     setPerformanceSource(next) { source = next; },
     setTitle(text) { title.set(text); },
-    revealGift: (gift) => (disposed ? Promise.resolve() : gifts.reveal(gift)),
+    revealGift(gift) {
+      if (disposed) return Promise.resolve();
+      // The side with more room; when he is central, the side whose arm is lower.
+      const face = faceBox();
+      const centred = Math.abs(face.u - 0.5) < 0.07;
+      const side = centred ? (armsRaised.screenRight > armsRaised.screenLeft + 0.3 ? -1 : 1) : face.u > 0.5 ? -1 : 1;
+      return gifts.reveal(gift, side, face);
+    },
     hideGift() { gifts.hide(); },
     playGesture(gesture) { character?.play(gesture); },
     start() {
@@ -186,6 +237,7 @@ export function createStage(): DebugStage {
       renderer.setAnimationLoop(null);
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
+      holder.removeFromParent();
       character?.root.removeFromParent();
       character?.dispose();
       set?.dispose();

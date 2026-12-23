@@ -3,8 +3,9 @@ import type { PerformanceFrame } from '../core/types';
 import { conditionBlendshapes, mirrorName } from './blendshapes';
 import { createDemoSource } from './demo';
 import { Channel, Fader, OneEuro } from './filter';
-import type { BodyPose } from './retarget';
+import { restHand } from './hands';
 import { PerformanceSmoother } from './smoother';
+import type { BodyObservation } from './solver';
 
 const raw = (scores: Record<string, number>) =>
   Object.entries(scores).map(([categoryName, score]) => ({ categoryName, score }));
@@ -53,15 +54,57 @@ describe('filters', () => {
     expect(out).toBeGreaterThan(1.35);
   });
 
-  it('Channel is continuous across irregular pushes', () => {
-    const c = new Channel({ minCutoff: 100, beta: 0 });
-    c.push(0, 0, 0);
-    c.push(1, 40, 40);
-    expect(c.at(40)).toBeCloseTo(0);
-    const before = c.at(60);
-    expect(before).toBeGreaterThan(0.4);
-    c.push(0, 60, 40);
-    expect(c.at(60)).toBeCloseTo(before);
+  const CHANNEL = { minCutoff: 2.5, beta: 10, lead: 120, steps: 1.5, settle: 20, quiet: 0.2 };
+  /** 25Hz detections that arrive 50ms late, drawn at 60Hz. Returns drawn values from 1s on. */
+  function follow(truth: (t: number) => number, params = CHANNEL) {
+    const c = new Channel(params);
+    const out: { t: number; drawn: number; truth: number }[] = [];
+    let next = 0;
+    for (let t = 0; t < 4000; t += 1000 / 60) {
+      while (next + 50 <= t) {
+        c.push(truth(next), next, next + 50);
+        next += 40;
+      }
+      if (t > 1000) out.push({ t, drawn: c.at(t), truth: truth(t) });
+    }
+    return out;
+  }
+  const worst = (run: ReturnType<typeof follow>) => Math.max(...run.map((r) => Math.abs(r.drawn - r.truth)));
+
+  it('prediction cancels most of the delay in steady motion', () => {
+    const ramp = (t: number) => t / 250;
+    const delayMs = (lead: number) => worst(follow(ramp, { ...CHANNEL, lead })) / 0.004;
+    expect(delayMs(CHANNEL.lead)).toBeLessThan(65);
+    expect(delayMs(0)).toBeGreaterThan(90);
+  });
+
+  it('prediction hardly overshoots a sudden stop and never runs away', () => {
+    const stop = follow((t) => Math.min(t / 1000, 2) * 2); // 2 units/s, stops dead at 4
+    expect(Math.max(...stop.map((r) => r.drawn)) - 4).toBeLessThan(0.2);
+    expect(stop.at(-1)!.drawn).toBeCloseTo(4, 2);
+  });
+
+  it('follows a 1.5Hz wave without exceeding its range by much', () => {
+    const wave = follow((t) => 0.5 * Math.sin(t * 0.0015 * 2 * Math.PI));
+    expect(Math.max(...wave.map((r) => r.drawn))).toBeLessThan(0.6);
+    // Top speed is 4.7/s, so this is a delay of about 85ms although detections are 50-90ms old.
+    expect(worst(wave)).toBeLessThan(0.4);
+  });
+
+  it('takes the prediction back when detections stop', () => {
+    const c = new Channel(CHANNEL);
+    for (let t = 0; t <= 400; t += 40) c.push(t / 200, t, t);
+    expect(c.at(480)).toBeGreaterThan(2);
+    expect(c.at(2000)).toBeLessThanOrEqual(2.001);
+  });
+
+  it('a new detection never makes the drawn value jump', () => {
+    const c = new Channel(CHANNEL);
+    c.push(0, 0, 50);
+    c.push(1, 40, 90);
+    const before = c.at(120);
+    c.push(-1, 80, 120);
+    expect(c.at(120)).toBeCloseTo(before, 6);
   });
 
   it('Fader does not depend on frame rate', () => {
@@ -120,21 +163,48 @@ describe('PerformanceSmoother', () => {
     expect(biggestStep(lost.map((f) => f.head.yaw))).toBeLessThan(0.02);
   });
 
-  it('holds the last trusted arm direction while the arm fades', () => {
+  const body = (up: number, seen = true): BodyObservation => ({
+    placement: { x: 0.4, y: 0, scale: 1.2, yaw: 0.1 },
+    torsoRoll: 0,
+    arms: {
+      left: { upper: [1, 0, 0], fore: seen ? [0, up, 0] : null },
+      right: { upper: null, fore: null },
+    },
+  });
+
+  it('holds an arm whose wrist slipped out of the picture, then lets it go', () => {
     const s = new PerformanceSmoother();
-    const arm = (confidence: number, up: number) => ({
-      confidence, upper: [1, 0, 0] as [number, number, number], fore: [0, up, 0] as [number, number, number],
-    });
-    const body = (confidence: number, up: number): BodyPose => ({
-      torsoRoll: 0, torsoConfidence: 1, arms: { left: arm(confidence, up), right: arm(0, 1) },
-    });
-    const up = run(s, 0, 1500, (t) => s.pushBody(body(1, 1), t)).at(-1)!;
+    const up = run(s, 0, 1500, (t) => s.pushBody(body(1), t)).at(-1)!;
     expect(up.arms.left.confidence).toBeGreaterThan(0.95);
     expect(up.arms.right.confidence).toBe(0);
-    // Wrist gone: the model now guesses "down", which must not be shown.
-    const gone = run(s, 1500, 1800, (t) => s.pushBody(body(0, -1), t)).at(-1)!;
-    expect(gone.arms.left.fore[1]).toBeCloseTo(1, 1);
-    expect(gone.arms.left.confidence).toBeLessThan(0.6);
+    expect(up.body.x).toBeCloseTo(0.4, 2);
+    expect(up.body.scale).toBeCloseTo(1.2, 2);
+    const held = run(s, 1500, 2200, (t) => s.pushBody(body(0, false), t)).at(-1)!;
+    expect(held.arms.left.fore[1]).toBeCloseTo(1, 2);
+    expect(held.arms.left.confidence).toBeGreaterThan(0.95);
+    const gone = run(s, 2200, 5000, (t) => s.pushBody(body(0, false), t)).at(-1)!;
+    expect(gone.arms.left.confidence).toBe(0);
+  });
+
+  it('holds a hand through a dropout, then fades it; palm stays perpendicular', () => {
+    const s = new PerformanceSmoother();
+    const { confidence: _, ...hand } = restHand('left');
+    const fingers = { ...hand.fingers, index: { base: 1, curl: 2, spread: 0 } };
+    run(s, 0, 1000, (t) => s.pushHands({ left: { ...hand, direction: [0, 1, 0], palm: [0, 0, 1], fingers } }, t));
+    const held = run(s, 1000, 1250, () => {}).at(-1)!.hands.left;
+    expect(held.confidence).toBeGreaterThan(0.95);
+    expect(held.fingers.index.curl).toBeCloseTo(2, 1);
+    expect(held.direction[0] * held.palm[0] + held.direction[1] * held.palm[1] + held.direction[2] * held.palm[2]).toBeCloseTo(0, 6);
+    expect(run(s, 1250, 3500, () => {}).at(-1)!.hands.left.confidence).toBe(0);
+  });
+
+  it('freezes with a paused video', () => {
+    const s = new PerformanceSmoother();
+    run(s, 0, 1000, (t) => { s.pushFace(face(0.5), t); s.pushBody(body(1), t); });
+    let f = s.sample(1000, false, true);
+    for (let t = 1016; t < 9000; t += 16) f = s.sample(t, false, true);
+    expect(f.faceConfidence).toBeGreaterThan(0.95);
+    expect(f.arms.left.confidence).toBeGreaterThan(0.95);
   });
 
   it('fades out when the source goes stale', () => {
@@ -167,6 +237,10 @@ describe('demo source', () => {
       blinked = Math.max(blinked, f.blendshapes.eyeBlinkLeft!);
       raised = Math.max(raised, f.arms.right.fore[1]);
       expect(f.arms.right.upper[0]).toBeLessThan(0);
+      for (const h of [f.hands.left, f.hands.right]) {
+        expect(Math.hypot(...h.palm)).toBeCloseTo(1, 5);
+        expect(h.palm[0] * h.direction[0] + h.palm[1] * h.direction[1] + h.palm[2] * h.direction[2]).toBeCloseTo(0, 5);
+      }
     }
     expect(opened).toBeGreaterThan(0.5);
     expect(blinked).toBeGreaterThan(0.9);

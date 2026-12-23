@@ -1,15 +1,16 @@
 /** Turns performance frames, idle behaviour and gestures into bone and morph values. */
-import { Matrix4, Vector3, type SkinnedMesh } from 'three';
-import type { ArmPose, Blendshapes, PerformanceFrame } from '../../core/types';
-import { createArm, poseArm, solveArms, type ArmState } from './arms';
-import { clamp, clamp01, damp, lerp, smoothstep, softLimit } from './math';
-import { B, HAT_BONES, SHOULDER, type BoneName, type Rig } from './rig';
+import { Euler, Matrix4, Quaternion, Vector3, type Object3D, type SkinnedMesh } from 'three';
+import type { ArmPose, Blendshapes, HandPose, PerformanceFrame } from '../../core/types';
+import { createArm, poseArm, separateHands, solveArm, targetArm, type ArmState, type BodySpaces } from './arms';
+import { readFingers } from './hands';
+import { clamp, clamp01, damp, kneeLimit, lerp, smoothstep, softLimit } from './math';
+import { B, FOOT_X, HAT_BONES, SHOULDER, type Rig } from './rig';
 import { MORPHS } from './shape';
 
 const CHANNELS = [
   'jaw', 'close', 'smileL', 'smileR', 'pucker', 'funnel', 'stretch', 'puff', 'squintL', 'squintR',
   'blinkL', 'blinkR', 'wide', 'gazeX', 'gazeY', 'browIn', 'browDownL', 'browDownR', 'browOutL', 'browOutR',
-  'pitch', 'yaw', 'roll', 'lean',
+  'pitch', 'yaw', 'roll', 'lean', 'turn',
 ] as const;
 type Channel = (typeof CHANNELS)[number];
 type Face = Record<Channel, number>;
@@ -41,10 +42,12 @@ function readFrame(f: PerformanceFrame, o: Face) {
   o.browDownR = at(s.browDownRight);
   o.browOutL = at(s.browOuterUpLeft);
   o.browOutR = at(s.browOuterUpRight);
-  o.pitch = softLimit(f.head.pitch, 0.55);
-  o.yaw = softLimit(f.head.yaw, 0.95);
-  o.roll = softLimit(f.head.roll, 0.55);
-  o.lean = softLimit(f.torsoRoll, 0.3);
+  // One-to-one through the normal range, easing only near the limits.
+  o.pitch = kneeLimit(f.head.pitch, 0.7);
+  o.yaw = kneeLimit(f.head.yaw, 1.2);
+  o.roll = kneeLimit(f.head.roll, 0.65);
+  o.lean = kneeLimit(f.torsoRoll, 0.45);
+  o.turn = kneeLimit(at(f.body?.confidence) * (f.body?.yaw ?? 0), 0.95);
 }
 
 /** Second-order follower: lags, overshoots and settles. */
@@ -58,6 +61,19 @@ class Spring {
   }
 }
 
+const axis = new Vector3();
+/** Rotates unit vector `from` towards `to` along the arc between them; opposite directions pass through the front. */
+function turnTo(from: Vector3, to: Vector3, k: number) {
+  if (k <= 0) return;
+  if (k >= 1) { from.copy(to); return; }
+  axis.crossVectors(from, to);
+  const cos = from.dot(to);
+  if (cos < -0.98) axis.set(from.y, -from.x, 0); // turns `from` through +Z
+  if (axis.lengthSq() > 1e-10) from.applyAxisAngle(axis.normalize(), Math.acos(clamp(cos, -1, 1)) * k);
+}
+/** Fades tracking in over 0.2 s and out over 0.45 s. */
+const approach = (x: number, goal: number, dt: number) => (goal > x ? Math.min(goal, x + dt / 0.2) : Math.max(goal, x - dt / 0.45));
+
 const DURATION = { wave: 3, laugh: 3.1 } as const;
 type Gesture = keyof typeof DURATION;
 
@@ -70,8 +86,13 @@ export class Animator {
   private readonly left: ArmState;
   private readonly right: ArmState;
   private track = 0;
-  private armL = 0;
-  private armR = 0;
+  private bodyTrack = 0;
+  /** Hand visibility for left and right, before gestures take over. */
+  private readonly armRaw = [0, 0];
+  private readonly handRaw = [0, 0];
+  private readonly at = { x: 0, y: 0, scale: 1, lastX: 0, lastY: 0, vx: 0, vy: 0 };
+  private readonly feet = [{ x: FOOT_X, from: FOOT_X, t: 1 }, { x: -FOOT_X, from: -FOOT_X, t: 1 }];
+  private readonly sway = new Spring(70, 10);
   private gesture: Gesture | null = null;
   private gestureTime = 0;
   /** Blend weights outlive a gesture so replacing one never pops. */
@@ -89,17 +110,16 @@ export class Animator {
   private readonly beard = { p: new Spring(170, 17), y: new Spring(170, 17), r: new Spring(170, 17) };
   private readonly belly = new Spring(210, 9);
   private readonly dir = new Vector3();
-  private readonly target = new Vector3();
+  private readonly torso = new Quaternion();
+  private readonly euler = new Euler();
+  private readonly spaces: BodySpaces = { chest: new Matrix4(), chestInv: new Matrix4(), head: new Matrix4(), headInv: new Matrix4() };
   private readonly m = new Matrix4();
   private readonly morphs: number[] = MORPHS.map(() => 0);
 
-  private readonly chestBind: Vector3;
-
   constructor(private readonly rig: Rig, private readonly morphMeshes: SkinnedMesh[]) {
-    this.chestBind = rig.bind.chest;
     this.left = createArm(rig, 1);
     this.right = createArm(rig, -1);
-    for (const n of Object.keys(B) as BoneName[]) rig.bones[B[n]]!.rotation.order = 'YXZ';
+    for (const n of Object.keys(B)) rig.bones[B[n]].rotation.order = 'YXZ';
   }
 
   play(g: Gesture) { this.gesture = g; this.gestureTime = 0; }
@@ -110,16 +130,17 @@ export class Animator {
     const { idle, live, now } = this;
     this.updateIdle(dt, elapsed);
     if (frame) readFrame(frame, live);
-    this.track += ((frame ? clamp01(frame.faceConfidence) : 0) - this.track) * damp(5, dt);
-    const w = smoothstep(0, 1, this.track);
-    // Mouth and lids track tightly for lip-sync; the rest is a touch softer.
-    const quick = damp(38, dt), soft = damp(20, dt);
+    // Tracked values pass straight through. Only the switch between idle and tracked is eased.
+    this.track += ((frame ? clamp01(frame.faceConfidence) : 0) - this.track) * damp(9, dt);
+    this.bodyTrack += ((frame ? Math.max(clamp01(frame.faceConfidence), at(frame.body?.confidence)) : 0) - this.bodyTrack) * damp(9, dt);
+    const w = smoothstep(0, 0.97, this.track), wb = smoothstep(0, 0.97, this.bodyTrack);
     for (let i = 0; i < CHANNELS.length; i++) {
-      const c = CHANNELS[i]!;
-      now[c] += (lerp(idle[c], live[c], w) - now[c]) * (i < 12 ? quick : soft);
+      const c = CHANNELS[i];
+      now[c] = lerp(idle[c], live[c], c === 'lean' || c === 'turn' ? wb : w);
     }
     for (let i = 0; i < CHANNELS.length; i++) this.out[CHANNELS[i]!] = now[CHANNELS[i]!];
     this.stepGesture(dt);
+    this.follow(dt);
     this.poseTorso(elapsed, dt);
     this.poseHead(dt);
     this.poseFace();
@@ -154,6 +175,7 @@ export class Animator {
     o.pitch += (-this.glanceY * 0.15 + 0.03 * Math.sin(t * 0.83 + 1) - o.pitch) * damp(3, dt);
     o.roll = 0.045 * Math.sin(t * 0.47 + 0.5) + o.yaw * 0.12;
     o.lean = 0.018 * Math.sin(t * 0.55);
+    o.turn = o.yaw * 0.16;
   }
 
   /** Overlay the gesture on this frame's face channels. */
@@ -179,53 +201,55 @@ export class Animator {
   /** One "ho" every 0.42 s, 0..1. */
   private ho() { return Math.pow(0.5 - 0.5 * Math.cos((this.gestureTime / 0.42) * Math.PI * 2), 1.3); }
 
-  private place(i: number, x: number, y: number, z: number) {
+  private place3(i: number, x: number, y: number, z: number) {
     const r = this.rig.rest[i]!;
     this.rig.bones[i]!.position.set(r.x + x, r.y + y, r.z + z);
   }
   private turn(i: number, x: number, y: number, z: number) { this.rig.bones[i]!.rotation.set(x, y, z); }
 
   private poseTorso(t: number, dt: number) {
-    const o = this.out, laugh = this.weight.laugh;
-    const breath = Math.sin(t * 1.75), sway = Math.sin(t * 0.55);
+    const o = this.out, laugh = this.weight.laugh, tilt = this.sway.x;
+    const breath = Math.sin(t * 1.75), sway = Math.sin(t * 0.55) * (1 - this.track);
     const shake = laugh * (this.ho() - 0.4);
-    // Weight shifts from foot to foot; tracked lean moves the hips the opposite way for balance.
-    this.place(B.hips, 0.008 * sway + o.lean * 0.05, 0.002 * breath + 0.006 * shake, 0);
-    this.turn(B.hips, 0, 0, -o.lean * 0.12);
-    this.turn(B.spine, -0.05 * laugh + 0.006 * breath, o.yaw * 0.06, o.lean * 0.6);
-    this.place(B.chest, 0, 0.004 * breath + 0.012 * shake, 0);
-    this.turn(B.chest, -0.012 * breath - 0.03 * laugh, o.yaw * 0.1, o.lean * 0.52);
+    // The hips lead a sideways move while chest and head stay exactly where the performer is;
+    // they also slide against a lean, for balance.
+    this.place3(B.hips, 0.008 * sway + o.lean * 0.06 + tilt * 0.6, 0.002 * breath + 0.006 * shake, 0);
+    this.turn(B.hips, 0, o.turn * 0.18, tilt - o.lean * 0.12);
+    this.turn(B.spine, -0.05 * laugh + 0.006 * breath, o.turn * 0.36, o.lean * 0.6);
+    this.place3(B.chest, 0, 0.004 * breath + 0.012 * shake, 0);
+    this.turn(B.chest, -0.012 * breath - 0.03 * laugh, o.turn * 0.46, o.lean * 0.52);
     const b = this.belly.step(0.3 * breath + 5 * shake, dt);
-    this.place(B.belly, o.lean * 0.03, 0.0045 * b, 0.0042 * b);
+    this.place3(B.belly, o.lean * 0.03, 0.0045 * b, 0.0042 * b);
   }
 
   private poseHead(dt: number) {
     const o = this.out;
-    // The torso already contributes some yaw and all of its lean; the rest is shared by neck and head.
-    const yaw = o.yaw * 0.84, roll = o.roll - o.lean, pitch = o.pitch + 0.08 * this.weight.laugh;
+    // The torso already contributes its own turn and lean; the rest is shared by neck and head.
+    const yaw = o.yaw - o.turn, roll = o.roll - o.lean - this.sway.x, pitch = o.pitch + 0.08 * this.weight.laugh;
     const fwd = Math.max(0, o.pitch);
     this.turn(B.neck, pitch * 0.35, yaw * 0.35, roll * 0.4);
-    this.place(B.neck, 0, 0.012 * fwd, 0.03 * fwd);
+    this.place3(B.neck, 0, 0.012 * fwd, 0.03 * fwd);
     this.turn(B.head, pitch * 0.65, yaw * 0.65, roll * 0.6);
 
     // Followers chase the head's angles; the difference is the visible lag.
     const { hat, pom, beard } = this;
+    // The tip may fly outwards but not swing in through the head.
     const hp = clamp(hat.p.step(o.pitch, dt) - o.pitch, -0.5, 0.5) - o.pitch * 0.25;
     const hy = clamp(hat.y.step(o.yaw, dt) - o.yaw, -0.5, 0.5);
-    const hr = clamp(hat.r.step(o.roll, dt) - o.roll, -0.5, 0.5) - o.roll * 0.3;
+    const hr = clamp(hat.r.step(o.roll, dt) - o.roll, -0.16, 0.45) - o.roll * 0.3;
     const bounce = -0.12 * this.weight.laugh * (this.ho() - 0.4);
     for (let i = 0; i < HAT_BONES; i++) {
       const k = 0.1 + 0.07 * i;
       this.turn(B.hat0 + i, hp * k, hy * k, (hr + bounce) * k);
     }
-    const pp = clamp(pom.p.step(hat.p.x, dt) - o.pitch, -0.8, 0.8), pr = clamp(pom.r.step(hat.r.x, dt) - o.roll, -0.8, 0.8);
+    const pp = clamp(pom.p.step(hat.p.x, dt) - o.pitch, -0.8, 0.8), pr = clamp(pom.r.step(hat.r.x, dt) - o.roll, -0.25, 0.7);
     this.turn(B.pompom, pp * 0.9, 0, pr * 0.9 + bounce * 2);
 
     const by = clamp(beard.y.step(o.yaw, dt) - o.yaw, -0.4, 0.4), bp = clamp(beard.p.step(o.pitch, dt) - o.pitch, -0.4, 0.4);
     const br = clamp(beard.r.step(o.roll, dt) - o.roll, -0.4, 0.4);
     // Rest on the chest when looking down; stay partly with the body when turning.
-    this.turn(B.beard, bp * 0.5 - o.pitch * (o.pitch > 0 ? 0.75 : 0.45), by * 0.5 - o.yaw * 0.3, br * 0.5 - (o.roll - o.lean) * 0.4);
-    this.place(B.beard, 0, 0.05 * fwd, 0.05 * fwd);
+    this.turn(B.beard, bp * 0.5 - o.pitch * (o.pitch > 0 ? 0.75 : 0.45), by * 0.5 - (o.yaw - o.turn) * 0.35, br * 0.5 - (o.roll - o.lean) * 0.4);
+    this.place3(B.beard, 0, 0.05 * fwd, 0.05 * fwd);
   }
 
   private poseFace() {
@@ -267,44 +291,114 @@ export class Animator {
   private brow(bone: number, side: number, down: number, out: number) {
     const inner = this.out.browIn;
     const up = 0.55 * inner + 0.6 * out - 0.75 * down;
-    this.place(bone, -side * 0.006 * down, 0.006 + 0.02 * up, -0.004 * Math.max(0, up) + 0.004 * down);
+    this.place3(bone, -side * 0.006 * down, 0.006 + 0.02 * up, -0.004 * Math.max(0, up) + 0.004 * down);
     // Positive tilt raises the outer end.
     this.turn(bone, 0, 0, side * (0.2 * out - 0.2 * inner + 0.24 * down));
   }
 
-  private poseArms(frame: PerformanceFrame | null, t: number, dt: number) {
-    const ease = damp(6, dt);
-    this.armL += ((frame ? clamp01(frame.arms.left.confidence) : 0) - this.armL) * ease;
-    this.armR += ((frame ? clamp01(frame.arms.right.confidence) : 0) - this.armR) * ease;
-    // Where the leaning, breathing chest carries the shoulders.
-    const { bones } = this.rig;
-    this.m.identity();
-    for (let i: number = B.hips; i <= B.chest; i++) { const b = bones[i]!; b.updateMatrix(); this.m.multiply(b.matrix); }
-    this.aimArm(this.left, frame?.arms.left ?? null, this.armL, t, dt);
-    this.aimArm(this.right, frame?.arms.right ?? null, this.armR, t, dt);
-    solveArms(this.left, this.right, this.out.lean);
-    poseArm(this.left, dt);
-    poseArm(this.right, dt);
+  private updateSpaces() {
+    // Where the leaning, turning, breathing body carries the shoulders and the head.
+    const { bones, bind } = this.rig, { chest, chestInv, head, headInv } = this.spaces;
+    chest.identity();
+    for (let i = B.hips; i <= B.chest; i++) { bones[i].updateMatrix(); chest.multiply(bones[i].matrix); }
+    head.copy(chest);
+    for (let i = B.neck; i <= B.head; i++) { bones[i].updateMatrix(); head.multiply(bones[i].matrix); }
+    // Bone matrices map bone-local points; shift them to take bind-pose positions.
+    chest.multiply(this.m.makeTranslation(-bind.chest.x, -bind.chest.y, -bind.chest.z));
+    head.multiply(this.m.makeTranslation(-bind.head.x, -bind.head.y, -bind.head.z));
+    chestInv.copy(chest).invert();
+    headInv.copy(head).invert();
   }
 
-  private aimArm(arm: ArmState, pose: ArmPose | null, w: number, t: number, dt: number) {
-    const s = arm.side, k = damp(22, dt), swing = Math.sin(t * 0.55 + s) * 0.04;
-    const { wave, laugh } = this.weight;
-    const want = this.target, dir = this.dir;
-    want.set(s * (0.62 + swing * 0.5), -0.78, 0.12 + swing);
-    if (pose) want.lerp(dir.fromArray(pose.upper), smoothstep(0, 1, w));
-    if (s < 0) want.lerp(dir.set(-0.86, 0.12, 0.3), wave);
-    want.lerp(dir.set(s * 0.62, -0.72, 0.4), laugh);
-    arm.upper.lerp(want.normalize(), k).normalize();
+  private poseArms(frame: PerformanceFrame | null, t: number, dt: number) {
+    this.updateSpaces();
+    // The performer's own torso turn and lean, so arm directions can be read relative to their body.
+    this.torso.setFromEuler(this.euler.set(0, this.live.turn, this.live.lean, 'YXZ')).invert();
+    this.readArm(this.left, frame?.arms.left, frame?.hands?.left, dt);
+    this.readArm(this.right, frame?.arms.right, frame?.hands?.right, dt);
+    this.blendArm(this.left, t);
+    this.blendArm(this.right, t);
+    targetArm(this.left, this.spaces);
+    targetArm(this.right, this.spaces);
+    separateHands(this.left, this.right);
+    solveArm(this.left, this.spaces);
+    solveArm(this.right, this.spaces);
+    poseArm(this.left, this.rig.bones, 0, dt);
+    poseArm(this.right, this.rig.bones, this.weight.wave, dt);
+  }
 
-    want.set(s * 0.1, -0.86, 0.46 + swing);
-    if (pose) want.lerp(dir.fromArray(pose.fore), smoothstep(0, 1, w));
-    if (s < 0) want.lerp(dir.set(-0.12 + 0.48 * Math.sin(this.gestureTime * 8.5), 0.95, 0.2), wave);
-    want.lerp(dir.set(-s * 0.95, -0.12 + 0.12 * this.ho(), 0.42), laugh);
-    arm.fore.lerp(want.normalize(), k).normalize();
+  /** Tracked values are used as they come: the tracker has already smoothed them. Only the weights ease. */
+  private readArm(arm: ArmState, pose: ArmPose | undefined, hand: HandPose | undefined, dt: number) {
+    const gesture = Math.max(this.weight.laugh, arm.side < 0 ? this.weight.wave : 0), i = arm.side > 0 ? 0 : 1;
+    const seen = pose ? smoothstep(0.1, 0.55, pose.confidence) : 0;
+    if (pose && seen > 0) {
+      arm.heldUpper.fromArray(pose.upper).applyQuaternion(this.torso);
+      arm.heldFore.fromArray(pose.fore).applyQuaternion(this.torso);
+    }
+    this.armRaw[i] = approach(this.armRaw[i], seen, dt);
+    arm.armWeight = smoothstep(0, 1, this.armRaw[i]);
+    const handSeen = hand ? smoothstep(0.1, 0.55, hand.confidence) : 0;
+    if (hand && handSeen > 0) {
+      arm.handDir.fromArray(hand.direction);
+      arm.handPalm.fromArray(hand.palm);
+      readFingers(hand, arm.fingers);
+    }
+    this.handRaw[i] = approach(this.handRaw[i], handSeen, dt);
+    arm.handWeight = smoothstep(0, 1, this.handRaw[i]) * (1 - gesture);
+  }
+
+  private blendArm(arm: ArmState, t: number) {
+    const s = arm.side, swing = Math.sin(t * 0.55 + s) * 0.04, { wave, laugh } = this.weight, dir = this.dir;
+    arm.upper.set(s * (0.5 + swing * 0.5), -0.84, 0.05 + swing).normalize();
+    turnTo(arm.upper, arm.heldUpper, arm.armWeight);
+    if (s < 0) arm.upper.lerp(dir.set(-0.8, 0.02, 0.3).normalize(), wave);
+    arm.upper.lerp(dir.set(s * 0.42, -0.82, 0.2).normalize(), laugh).normalize();
+
+    arm.fore.set(s * 0.12, -0.9, 0.36 + swing).normalize();
+    turnTo(arm.fore, arm.heldFore, arm.armWeight);
+    if (s < 0) arm.fore.lerp(dir.set(-0.12 + 0.48 * Math.sin(this.gestureTime * 8.5), 0.95, 0.2).normalize(), wave);
+    arm.fore.lerp(dir.set(-s * 0.62, -0.22 + 0.12 * this.ho(), 0.62).normalize(), laugh).normalize();
 
     // Raising an arm lifts and tucks the shoulder, as a collarbone would.
     const lift = clamp01(arm.upper.y * 0.6 + 0.35);
-    arm.shoulder.set(s * (SHOULDER.x - 0.012 * lift), SHOULDER.y + 0.03 * lift, SHOULDER.z + 0.03 * Math.max(0, arm.upper.z)).sub(this.chestBind).applyMatrix4(this.m);
+    arm.shoulderBind.set(s * (SHOULDER.x - 0.012 * lift), SHOULDER.y + 0.03 * lift, SHOULDER.z + 0.03 * Math.max(0, arm.upper.z));
+  }
+
+  /** Called by the stage. The position itself is exact; only secondary motion reacts to it. */
+  place(root: Object3D, x: number, y: number, scale: number) {
+    root.position.set(x, y, 0);
+    root.scale.setScalar(scale);
+    this.at.x = x; this.at.y = y; this.at.scale = scale;
+  }
+
+  /** Weight shift, stepping feet and trailing cloth from sideways and vertical movement. */
+  private follow(dt: number) {
+    const { at, feet } = this;
+    const k = damp(14, dt), vx = clamp((at.x - at.lastX) / dt, -4, 4) / at.scale, vy = clamp((at.y - at.lastY) / dt, -4, 4) / at.scale;
+    at.lastX = at.x; at.lastY = at.y;
+    const ax = ((vx - at.vx) * k) / dt, ay = ((vy - at.vy) * k) / dt;
+    at.vx += (vx - at.vx) * k;
+    at.vy += (vy - at.vy) * k;
+    this.sway.step(clamp(at.vx * 0.055, -0.06, 0.06), dt);
+    this.hat.r.v += ax * dt * 4.5; this.pom.r.v += ax * dt * 5; this.beard.r.v += ax * dt * 4;
+    this.hat.p.v -= ay * dt * 3; this.belly.v -= ay * dt * 10;
+
+    // Feet stay planted on the floor and take quick alternating steps to catch up.
+    for (let i = 0; i < 2; i++) {
+      const foot = feet[i], other = feet[1 - i], side = i ? -1 : 1, home = at.x + side * FOOT_X * at.scale;
+      const limit = 0.11 * at.scale;
+      if (foot.t >= 1) {
+        const miss = Math.abs(foot.x - home);
+        if (miss > 0.035 * at.scale && (other.t > 0.55 || miss > limit) && miss >= Math.abs(other.x - (at.x - side * FOOT_X * at.scale)) - 0.02) { foot.t = 0; foot.from = foot.x; }
+      }
+      if (foot.t < 1) {
+        foot.t = Math.min(1, foot.t + dt / 0.2);
+        foot.x = lerp(foot.from, home + at.vx * 0.05 * at.scale * (1 - foot.t), smoothstep(0, 1, foot.t));
+      }
+      foot.x = clamp(foot.x, home - limit, home + limit);
+      const lift = Math.sin(Math.PI * foot.t) * 0.035;
+      this.place3(i ? B.footR : B.footL, (foot.x - home) / at.scale, foot.t < 1 ? lift : 0, 0);
+      this.turn(i ? B.footR : B.footL, foot.t < 1 ? lift * 3 : 0, 0, 0);
+    }
   }
 }
